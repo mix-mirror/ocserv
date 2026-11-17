@@ -1274,6 +1274,42 @@ URL; see tests/test-oidc-routes and tests/test-oidc.
 **Links:** REQ-AUTH-AUTH-038, REQ-AUTH-AUTH-039, REQ-IPC-090,
 REQ-IPC-091, REQ-IPC-092
 
+### REQ-AUTH-AUTH-051 — Confidential OIDC clients authenticate at the token endpoint with the configured method
+
+**Requirement:** A browser-mode OIDC client MUST NOT send a secret in both
+HTTP Basic and the token request body, or fall back to another method after
+a token endpoint rejection. Any unknown or non-string
+`token_endpoint_auth_method`, a non-string `client_secret` (including JSON
+null), or an explicit `token_endpoint_auth_method` without `client_secret`
+MUST be rejected at configuration time. An empty string
+secret MUST remain confidential, distinct from an absent secret. A client
+with `client_secret` MUST use `client_secret_post` unless
+`client_secret_basic` is configured: keep the secret in the form body and
+omit HTTP Basic. With `client_secret_basic` it MUST form-encode the client
+ID and secret separately for HTTP Basic, and omit the secret from the token
+request body. A public client without a secret MUST omit
+`token_endpoint_auth_method` and use neither method.
+The code verifier and other authorization-code checks of
+REQ-AUTH-AUTH-043 MUST be preserved.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** RFC 6749 section 2.3.1; `src/auth/openidconnect.c`
+(`oidc_token_exchange`)
+**Acceptance:** `tests/test-oidc-code-flow`, `tests/test-oidc` — a post-only
+token endpoint accepts the default flow and sees no Authorization header; a
+Basic-only endpoint refuses it and accepts the explicit Basic method, and
+sees no body secret. Requests carrying both methods,
+the wrong method, a wrong client ID, or a malformed method setting are
+rejected. Malformed configuration settings cause a nonzero configuration
+exit, not a timeout or a running server.
+A public client continues to authenticate without a secret; empty-string
+secrets are accepted as confidential credentials for both methods. Test
+form-encoded client IDs and secrets containing reserved characters and spaces,
+with each credential encoded separately before HTTP Basic assembly. A rejected
+code exchange MUST produce exactly one token endpoint request and no login
+token, including a wrong method or client ID.
+**Links:** REQ-AUTH-AUTH-043
+
 ## ACCT — accounting method selection
 
 ### REQ-AUTH-ACCT-001 — `acct=` selects exactly one of `radius`/`pam`, compatible with the configured `auth=` type

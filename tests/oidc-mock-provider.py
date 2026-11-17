@@ -106,12 +106,59 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def client_authenticated(self, args):
+        """Checks the client authentication the provider was started with
+        (RFC 6749 section 2.3.1): the secret in the Authorization header or
+        in the body, never both."""
+        method = self.server.client_auth
+        header = self.headers.get("Authorization")
+        if len(args.get("client_id", [])) != 1 or len(args.get("client_secret", [])) > 1:
+            self.send_json({"error": "invalid_request"}, status=400)
+            return False
+        client_id = args.get("client_id", [None])[0]
+        body_secret = args.get("client_secret", [None])[0]
+        if client_id != self.server.client_id:
+            self.send_json({"error": "invalid_client"}, status=401)
+            return False
+        if method == "none":
+            if header is None and body_secret is None:
+                return True
+            self.send_json({"error": "invalid_client"}, status=401)
+            return False
+        if header is not None and body_secret is not None:
+            self.send_json({"error": "invalid_request"}, status=400)
+            return False
+        if method == "basic":
+            credentials = "%s:%s" % (
+                urllib.parse.quote_plus(self.server.client_id, safe=""),
+                urllib.parse.quote_plus(self.server.client_secret, safe=""))
+            expected = "Basic " + base64.b64encode(
+                credentials.encode()).decode()
+            if header != expected:
+                self.log_message("client authentication refused: %s",
+                                 "no Authorization header" if header is None
+                                 else "wrong credentials")
+                self.send_json({"error": "invalid_client"}, status=401)
+                return False
+            return True
+        if method == "post":
+            if header is not None or body_secret != self.server.client_secret:
+                self.send_json({"error": "invalid_client"}, status=401)
+                return False
+            return True
+        self.send_json({"error": "server_error"}, status=500)
+        return False
+
     def token(self):
         length = int(self.headers.get("Content-Length", 0))
-        args = urllib.parse.parse_qs(self.rfile.read(length).decode())
+        args = urllib.parse.parse_qs(self.rfile.read(length).decode(),
+                                     keep_blank_values=True)
 
         code = args.get("code", [None])[0]
         Provider.exchanges[code] = Provider.exchanges.get(code, 0) + 1
+
+        if not self.client_authenticated(args):
+            return
 
         # a code is good for one exchange only
         request = Provider.pending.pop(code, None)
@@ -226,6 +273,10 @@ def main():
                         help="the audience of the tokens issued; several "
                         "separated by commas")
     parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--client-auth", choices=["none", "basic", "post"],
+                        default="none")
+    parser.add_argument("--client-id", default="ocserv")
+    parser.add_argument("--client-secret", default="")
     args = parser.parse_args()
 
     server = http.server.HTTPServer((args.address, args.port), Provider)
@@ -236,6 +287,9 @@ def main():
     server.issuer = args.issuer
     server.audience = args.audience
     server.groups = args.group
+    server.client_auth = args.client_auth
+    server.client_id = args.client_id
+    server.client_secret = args.client_secret
 
     server.serve_forever()
 

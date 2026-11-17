@@ -33,6 +33,12 @@ echo "Testing local backend with oidc token auth... "
 # Configurations the server must refuse, each with its own message.
 refused_config() {
     output=$(timeout 10 ${SERV} -d 1 -p ${PIDFILE} -f -c ${CONFIG} 2>&1)
+    exit_code=$?
+    if test "${exit_code}" != "1"; then
+        echo "${output}" >&2
+        echo "FAIL: expected configuration exit 1, got ${exit_code}" >&2
+        exit 1
+    fi
     if ! echo "${output}" | grep -q "$1"; then
         echo "${output}" >&2
         echo "Failure: $2" >&2
@@ -54,6 +60,50 @@ update_config test-oidc-auth.config
 sed -i 's|oidc\[config=./data/oidc.json\]|oidc[config=./data/oidc.json,mode=browser]|' ${CONFIG}
 refused_config "mode=browser needs client_id" \
     "mode=browser was accepted without a client_id"
+
+# The token endpoint client authentication must be one of the two methods
+# of RFC 6749 section 2.3.1
+python3 - <<'PYEOF'
+import json
+with open("data/oidc.json") as f:
+    cfg = json.load(f)
+cfg["token_endpoint_auth_method"] = "client_secret_jwt"
+with open("data/oidc-badauth.json", "w") as f:
+    json.dump(cfg, f)
+cfg["token_endpoint_auth_method"] = 7
+with open("data/oidc-badmethodtype.json", "w") as f:
+    json.dump(cfg, f)
+del cfg["token_endpoint_auth_method"]
+cfg["client_secret"] = 7
+with open("data/oidc-badsecrettype.json", "w") as f:
+    json.dump(cfg, f)
+cfg["client_secret"] = None
+with open("data/oidc-badsecretnull.json", "w") as f:
+    json.dump(cfg, f)
+del cfg["client_secret"]
+cfg["token_endpoint_auth_method"] = None
+with open("data/oidc-badmethodnull.json", "w") as f:
+    json.dump(cfg, f)
+cfg["token_endpoint_auth_method"] = "client_secret_basic"
+with open("data/oidc-basicnosecret.json", "w") as f:
+    json.dump(cfg, f)
+cfg["token_endpoint_auth_method"] = "client_secret_post"
+with open("data/oidc-postnosecret.json", "w") as f:
+    json.dump(cfg, f)
+PYEOF
+for case in "badauth:unknown token_endpoint_auth_method" \
+            "badmethodtype:token_endpoint_auth_method must be a string" \
+            "badsecrettype:client_secret must be a string" \
+            "badsecretnull:client_secret must be a string" \
+            "badmethodnull:token_endpoint_auth_method must be a string" \
+            "basicnosecret:requires client_secret" \
+            "postnosecret:requires client_secret"; do
+    case_file=${case%%:*}
+    message=${case#*:}
+    update_config test-oidc-auth.config
+    sed -i "s|oidc\[config=./data/oidc.json\]|oidc[config=./data/oidc-${case_file}.json]|" ${CONFIG}
+    refused_config "${message}" "Invalid OIDC client authentication config was accepted"
+done
 
 # A virtual host may not inherit the browser login, whose redirect_uri
 # leads back to the default host
