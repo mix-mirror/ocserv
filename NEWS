@@ -1,3 +1,6 @@
+* Version 1.6.2 (unreleased)
+
+
 * Version 1.6.1 (released 2026-12-05)
 - DTLS errors end only the DTLS session, not the VPN session (#774)
 - Fixed occasional 80-90% ocserv-worker CPU usage (#767)
