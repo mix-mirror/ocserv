@@ -1074,6 +1074,11 @@ implementation to support both.
 **Acceptance**: with `compression = true` and no `compression-algo-priority`
 override, both `oc-lz4` and `lzs` are available for negotiation (subject to
 `no_compress_limit`, `src/config.c:785-786`, `DEFAULT_NO_COMPRESS_LIMIT`).
+Compressing an LZS packet produces the same bytes regardless of previously
+compressed packets: reordering, duplicating or omitting other packets MUST
+NOT change its output. Each compressed packet decompresses independently,
+including when packets are received out of order or some are lost
+(`tests/lzs-order.c`).
 **Divergence**: classified MAJORITY (not UNIVERSAL) because "support both" is
 OCSERV's choice, not a cross-source agreement — OC-PROTO names them but a
 hypothetical implementation supporting only one would not violate OC-PROTO.

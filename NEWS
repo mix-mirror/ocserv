@@ -1,4 +1,6 @@
 * Version 1.6.2 (unreleased)
+- LZS compression no longer clears a 128KiB table for every packet, which
+  took longer than compressing a small packet. Its output is unchanged.
 
 
 * Version 1.6.1 (released 2026-12-05)

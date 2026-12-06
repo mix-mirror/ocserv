@@ -50,6 +50,8 @@ unit_tests = {
   'proxyproto-v2':  {'src': ['proxyproto-v2.c'], 'args': [], 'timeout': 30},
   'route-sanity-check': {'src': ['route-sanity-check.c'], 'args': ['-DUNDER_TEST'], 'timeout': 30},
   'sec-mod-instance': {'src': ['sec-mod-instance.c'], 'args': [], 'timeout': 30},
+  'lzs-diff':       {'src': ['lzs-diff.c', 'lzs-ref.c', '../src/lzs.c'], 'args': [], 'timeout': 300},
+  'lzs-order':      {'src': ['lzs-order.c', '../src/lzs.c'], 'args': [], 'timeout': 30},
 }
 
 foreach name, cfg : unit_tests

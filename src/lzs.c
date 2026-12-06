@@ -198,7 +198,25 @@ int lzs_compress(unsigned char *dst, int dstlen, const unsigned char *src,
 	 * *starting* a match at the penultimate byte of the packet.
 	 */
 #define INVALID_OFS 0xffff
-	uint16_t hash_table[HASH_TABLE_SIZE]; /* Buffer offset for first match */
+	/*
+	 * REQ-PROTO-EXT-001 requires stateless compression: packets can be lost
+	 * or arrive out of order, so the peer decompresses each one without
+	 * the others, and a match must never refer to an earlier packet. That is
+	 * what an entry left by an earlier call would lead to, and why the
+	 * table used to be cleared for every packet. Clearing it took longer
+	 * than compressing a small packet. Instead, generation identifies the
+	 * current call; each entry stores it in the upper 16 bits and the input
+	 * offset in the lower 16 bits. LOOKUP treats entries from a different
+	 * generation as INVALID_OFS. The table is cleared when generation wraps
+	 * so an old entry cannot become valid again. This makes the function
+	 * non-reentrant; its callers are single-threaded.
+	 */
+	static uint32_t hash_table[HASH_TABLE_SIZE];
+	static uint16_t generation;
+#define LOOKUP(h)                                                        \
+	((hash_table[h] >> 16) == generation ? (uint16_t)hash_table[h] : \
+					       INVALID_OFS)
+#define STORE(h, ofs) (hash_table[h] = ((uint32_t)generation << 16) | (ofs))
 
 	/*
 	 * The second data structure allows us to find the previous occurrences
@@ -217,14 +235,17 @@ int lzs_compress(unsigned char *dst, int dstlen, const unsigned char *src,
 
 	/* No need to initialise hash_chain since we can only ever follow
 	 * links to it that have already been initialised. */
-	memset(hash_table, 0xff, sizeof(hash_table));
+	if (++generation == 0) {
+		memset(hash_table, 0, sizeof(hash_table));
+		generation = 1;
+	}
 
 	while (inpos < srclen - 2) {
 		hash = HASH(src + inpos);
-		hofs = hash_table[hash];
+		hofs = LOOKUP(hash);
 
 		hash_chain[inpos & (MAX_HISTORY - 1)] = hofs;
-		hash_table[hash] = inpos;
+		STORE(hash, inpos);
 
 		if (hofs == INVALID_OFS || hofs + MAX_HISTORY <= inpos) {
 			PUT_BITS(9, src[inpos]);
@@ -303,16 +324,16 @@ got_match:
 		inpos++;
 		while (--longest_match_len) {
 			hash = HASH(src + inpos);
-			hash_chain[inpos & (MAX_HISTORY - 1)] =
-				hash_table[hash];
-			hash_table[hash] = inpos++;
+			hash_chain[inpos & (MAX_HISTORY - 1)] = LOOKUP(hash);
+			STORE(hash, inpos);
+			inpos++;
 		}
 	}
 
 	/* Special cases at the end */
 	if (inpos == srclen - 2) {
 		hash = HASH(src + inpos);
-		hofs = hash_table[hash];
+		hofs = LOOKUP(hash);
 
 		if (hofs != INVALID_OFS && hofs + MAX_HISTORY > inpos) {
 			offset = inpos - hofs;
