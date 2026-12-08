@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Validate that [scope:] annotations in doc/sample.config are consistent
+Validate that [scope:] annotations in doc/ocserv.conf (also doc/sample.config) and
+the drop-ins of doc/ocserv.conf.d/ are consistent
 with the actual config parsing code in src/config.c and src/sup-config/file.c.
 
 Scope vocabulary:
@@ -48,7 +49,8 @@ import os
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
 
-SAMPLE_CONFIG = os.path.join(ROOT, "doc", "sample.config")
+SAMPLE_CONFIG = os.path.join(ROOT, "doc", "ocserv.conf")
+SAMPLE_DROPINS = os.path.join(ROOT, "doc", "ocserv.conf.d")
 CONFIG_C = os.path.join(ROOT, "src", "config.c")
 CONFIG_INHERIT_C = os.path.join(ROOT, "tests", "config-inherit.c")
 SUP_CONFIG_FILE = os.path.join(ROOT, "src", "sup-config", "file.c")
@@ -58,6 +60,16 @@ VPN_H = os.path.join(ROOT, "src", "vpn.h")
 def read_file(path):
     with open(path, "r") as f:
         return f.read()
+
+
+def read_sample_config():
+    """The sample configuration file followed by its drop-ins, in the order
+    ocserv reads them (sample.config is a link to it)"""
+    names = sorted(n for n in os.listdir(SAMPLE_DROPINS)
+                   if n.endswith(".conf") and not n.startswith("."))
+    return "\n".join([read_file(SAMPLE_CONFIG)] +
+                     [read_file(os.path.join(SAMPLE_DROPINS, n))
+                      for n in names])
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +360,7 @@ def extract_static_vhost_fields(text):
 def main():
     errors = []
 
-    sample_text = read_file(SAMPLE_CONFIG)
+    sample_text = read_sample_config()
     config_c_text = read_file(CONFIG_C)
     sup_config_text = read_file(SUP_CONFIG_FILE)
     vpn_h_text = read_file(VPN_H)

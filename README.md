@@ -230,20 +230,24 @@ $ certtool --generate-self-signed --load-privkey server-key.pem --outfile server
 ```
 (make sure you enable encryption or signing)
 
-The server reads `/etc/ocserv/ocserv.conf` unless `--config` is given. Start
-from the annotated [sample.config](doc/sample.config), which documents every
-option but references test files by relative paths:
+The server reads `/etc/ocserv/ocserv.conf`, and the drop-in files of
+`/etc/ocserv/ocserv.conf.d/`, unless `--config` is given. Start from the
+annotated [ocserv.conf](doc/ocserv.conf) (also available as `sample.config`),
+which documents every option but references test files by relative paths,
+and from the example virtual host in
+[ocserv.conf.d](doc/ocserv.conf.d/80-www.example.com.conf):
 ```
-# install -d -m 0755 /etc/ocserv
-# install -m 0600 doc/sample.config /etc/ocserv/ocserv.conf
+# install -d -m 0755 /etc/ocserv /etc/ocserv/ocserv.conf.d
+# install -m 0600 doc/ocserv.conf /etc/ocserv/ocserv.conf
 ```
 
 Create a dedicated user and group for the unprivileged worker processes
 (e.g., `ocserv`) and set them in the `run-as-user` and `run-as-group` options.
 Then at least select the authentication method (`auth`), set `server-cert` and
 `server-key` to the absolute paths of your certificate and key, configure the
-address pool, DNS and routes, and remove the example virtual hosts you do not
-use. Check the result with:
+address pool, DNS and routes. Add each virtual host, if any, as a file of
+`/etc/ocserv/ocserv.conf.d/` following the example; ocserv(8) describes how
+drop-in files are named and ordered. Check the result with:
 ```
 # /usr/local/sbin/ocserv --test-config --config /etc/ocserv/ocserv.conf
 ```

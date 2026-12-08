@@ -200,6 +200,7 @@ if have_cwrap
     'test-cert-opt-pass',
     'haproxy-auth', 'test-maintenance', 'resumption',
     'test-group-name', 'flowcontrol', 'banner', 'invalid-configs',
+    'test-config-dropins',
     'haproxy-proxyproto', 'haproxy-proxyproto-v1',
     'drain-server', 'drain-server-fail',
     'test-ignore-querystring-of-post',

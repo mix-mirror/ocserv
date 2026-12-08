@@ -301,8 +301,8 @@ VERBOSE=1 contrib/run-test-suite-vng.sh --no-install --tests kerberos
 
 - `ocserv.8.md` — Main server man page; authoritative description of all configuration
   options, their defaults, and expected behavior
-- `sample.config` — Annotated reference configuration; authoritative for option scope
-  and default values
+- `ocserv.conf` (also `sample.config`) and `ocserv.conf.d/` — Annotated reference
+  configuration and its example drop-in; authoritative for option scope and default values
 - `ocpasswd.8.md` — Password management tool man page
 - `occtl.8.md` — Control and monitoring tool man page
 

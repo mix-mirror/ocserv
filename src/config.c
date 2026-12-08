@@ -26,6 +26,8 @@
 #include <pwd.h>
 #include <grp.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <limits.h>
 #include "common/common.h"
 #include "ip-util.h"
@@ -1115,8 +1117,24 @@ struct ini_st {
 	const char *file;
 	void *pool;
 	bool empty_value_clears; /* config-version 2, REQ-CONFIG-CFG-014 */
+	bool reads_dropins; /* config-version 2, REQ-CONFIG-INIT-005 */
 	bool options_seen;
+	bool in_dropin;
 };
+
+/* A named vhost took the default vhost's configuration, which it does when
+ * its section is first entered (REQ-CONFIG-CFG-002) */
+static bool named_vhost_entered(struct list_head *head)
+{
+	vhost_cfg_st *vhost = NULL;
+
+	list_for_each(head, vhost, list)
+	{
+		if (vhost->name != NULL && vhost->cfg_inherited)
+			return true;
+	}
+	return false;
+}
 
 static bool error_on_vhost(const char *vname, const char *oname)
 {
@@ -1156,8 +1174,10 @@ static int read_config_version(struct ini_st *ctx, vhost_cfg_st *vhost,
 		return 0;
 	}
 
-	if (strcmp(value, "2") == 0)
+	if (strcmp(value, "2") == 0) {
 		ctx->empty_value_clears = true;
+		ctx->reads_dropins = true;
+	}
 	return 1;
 }
 
@@ -1219,6 +1239,15 @@ static int cfg_ini_handler(void *_ctx, const char *section, const char *name,
 	defvhost = vhost = default_vhost(ctx->head);
 
 	assert(defvhost != NULL);
+
+	if (ctx->in_dropin && (section == NULL || section[0] == 0) &&
+	    named_vhost_entered(ctx->head)) {
+		fprintf(stderr,
+			ERRSTR
+			"%s: '%s' is outside a virtual host section, but a virtual host section precedes it; set it in an earlier file\n",
+			ctx->file, name);
+		return 0;
+	}
 
 	if (section != NULL && section[0] != 0) {
 		char *vname;
@@ -1819,6 +1848,230 @@ static void replace_file_with_snapshot(char **file_name)
 				filename);                                     \
 	}
 
+/* Drop-ins (REQ-CONFIG-INIT-005) are read from their directory, and also
+ * snapshotted for the workers on Linux, or, in a worker, read from the
+ * snapshot (REQ-CONFIG-SEC-001) */
+typedef enum dropin_source_t {
+	DROPINS_FROM_DIR,
+	DROPINS_FROM_DIR_TO_SNAPSHOT,
+	DROPINS_FROM_SNAPSHOT
+} dropin_source_t;
+
+/* A drop-in is named *.conf, and is not hidden */
+static bool is_dropin_name(const char *name)
+{
+	size_t len = strlen(name);
+
+	if (name[0] == '.')
+		return false;
+	if (len <= 5)
+		return false;
+	if (strcmp(name + (len - 5), ".conf") != 0)
+		return false;
+	return true;
+}
+
+static int cmp_paths(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void add_dropin_path(void *pool, char ***paths, size_t *n,
+			    const char *path)
+{
+	if (_add_multi_line_val(pool, paths, n, path) < 0) {
+		fprintf(stderr, ERRSTR "memory\n");
+		exit(EXIT_FAILURE);
+	}
+}
+
+/* The paths of the drop-ins in @dir, in name order */
+static char **list_dropins(struct ini_st *ctx, const char *dir, size_t *n)
+{
+	bool silent = false;
+	char **paths = NULL;
+	struct dirent *entry;
+	struct stat st;
+	char *path;
+	DIR *d;
+	int ret;
+
+	if (ctx->reload || ctx->is_worker)
+		silent = true;
+
+	*n = 0;
+	d = opendir(dir);
+	if (d == NULL) {
+		if (errno == ENOENT)
+			return NULL;
+		fprintf(stderr, ERRSTR "cannot open %s: %s\n", dir,
+			strerror(errno));
+		exit(EXIT_FAILURE);
+	}
+
+	for (;;) {
+		/* readdir() returns NULL both at the end and on error */
+		errno = 0;
+		entry = readdir(d);
+		if (entry == NULL)
+			break;
+
+		if (entry->d_name[0] == '.')
+			continue;
+
+		path = talloc_asprintf(ctx->pool, "%s/%s", dir, entry->d_name);
+		if (path == NULL) {
+			fprintf(stderr, ERRSTR "memory\n");
+			exit(EXIT_FAILURE);
+		}
+
+		if (!is_dropin_name(entry->d_name)) {
+			if (!silent)
+				fprintf(stderr,
+					NOTESTR
+					"ignoring %s: not a .conf file\n",
+					path);
+			talloc_free(path);
+			continue;
+		}
+
+		ret = stat(path, &st);
+		if (ret != 0 && errno != ENOENT) {
+			fprintf(stderr, ERRSTR "cannot access %s: %s\n", path,
+				strerror(errno));
+			exit(EXIT_FAILURE);
+		}
+
+		/* a dangling link is skipped, and a FIFO would block the
+		 * parse */
+		if (ret != 0 || !S_ISREG(st.st_mode)) {
+			if (!silent)
+				fprintf(stderr,
+					NOTESTR
+					"ignoring %s: not a regular file\n",
+					path);
+		} else {
+			add_dropin_path(ctx->pool, &paths, n, path);
+		}
+		talloc_free(path);
+	}
+	if (errno != 0) {
+		fprintf(stderr, ERRSTR "cannot read %s: %s\n", dir,
+			strerror(errno));
+		exit(EXIT_FAILURE);
+	}
+	closedir(d);
+
+	if (*n > 0)
+		qsort(paths, *n, sizeof(paths[0]), cmp_paths);
+	return paths;
+}
+
+/* The paths of the drop-ins in @dir that main snapshotted, in name order */
+static char **list_snapshot_dropins(struct ini_st *ctx, const char *dir,
+				    size_t *n)
+{
+	size_t len = strlen(dir);
+	struct htable_iter iter;
+	const char *name;
+	char **paths = NULL;
+	int fd, ret;
+
+	*n = 0;
+	for (ret = snapshot_first(config_snapshot, &iter, &fd, &name); ret == 0;
+	     ret = snapshot_next(config_snapshot, &iter, &fd, &name)) {
+		if (strncmp(name, dir, len) == 0 && name[len] == '/' &&
+		    strchr(name + len + 1, '/') == NULL &&
+		    is_dropin_name(name + len + 1))
+			add_dropin_path(ctx->pool, &paths, n, name);
+	}
+
+	if (*n > 0)
+		qsort(paths, *n, sizeof(paths[0]), cmp_paths);
+	return paths;
+}
+
+/* Parses the drop-ins of @cfg_file after it, with config-version = 2 */
+static void parse_dropins(struct ini_st *ctx, const char *cfg_file,
+			  dropin_source_t source)
+{
+	char *dir, *prefix, *parsed;
+	const char *main_file = ctx->file;
+	const char *to_parse;
+	char **paths;
+	size_t n, i;
+	int ret;
+
+	dir = talloc_asprintf(ctx->pool, "%s.d", cfg_file);
+	prefix = talloc_asprintf(ctx->pool, "%s/", dir);
+	if (dir == NULL || prefix == NULL) {
+		fprintf(stderr, ERRSTR "memory\n");
+		exit(EXIT_FAILURE);
+	}
+
+	/* also when the drop-ins are no longer read, after a reload */
+	if (source == DROPINS_FROM_DIR_TO_SNAPSHOT)
+		snapshot_remove_prefix(config_snapshot, prefix);
+
+	if (!ctx->reads_dropins)
+		goto cleanup;
+
+	if (source == DROPINS_FROM_SNAPSHOT)
+		paths = list_snapshot_dropins(ctx, dir, &n);
+	else
+		paths = list_dropins(ctx, dir, &n);
+
+	ctx->in_dropin = true;
+	for (i = 0; i < n; i++) {
+		if (!ctx->reload && !ctx->is_worker)
+			fprintf(stderr, NOTESTR "parsing drop-in %s\n",
+				paths[i]);
+
+		parsed = NULL;
+		if (source == DROPINS_FROM_SNAPSHOT &&
+		    snapshot_lookup_filename(config_snapshot, paths[i],
+					     &parsed) < 0) {
+			fprintf(stderr,
+				ERRSTR "cannot find snapshot for file %s\n",
+				paths[i]);
+			exit(EXIT_FAILURE);
+		}
+
+		/* a worker parses the snapshot, but reports the drop-in */
+		to_parse = paths[i];
+		if (parsed != NULL)
+			to_parse = parsed;
+		ctx->file = paths[i];
+		ret = ini_parse(to_parse, cfg_ini_handler, ctx);
+		if (ret > 0) {
+			fprintf(stderr,
+				ERRSTR "config file error in %s line %d\n",
+				paths[i], ret);
+			exit(EXIT_FAILURE);
+		} else if (ret < 0) {
+			fprintf(stderr, ERRSTR "cannot load config file %s\n",
+				paths[i]);
+			exit(EXIT_FAILURE);
+		}
+		talloc_free(parsed);
+
+		if (source == DROPINS_FROM_DIR_TO_SNAPSHOT &&
+		    snapshot_create(config_snapshot, paths[i]) < 0) {
+			fprintf(stderr,
+				ERRSTR "cannot snapshot config file %s\n",
+				paths[i]);
+			exit(EXIT_FAILURE);
+		}
+	}
+	ctx->in_dropin = false;
+	ctx->file = main_file;
+	talloc_free(paths);
+
+cleanup:
+	talloc_free(dir);
+	talloc_free(prefix);
+}
+
 static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 			   unsigned int flags)
 {
@@ -1839,16 +2092,19 @@ static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 	// Worker always reads from snapshot
 	if ((flags & CFG_FLAG_WORKER) == CFG_FLAG_WORKER) {
 		char *snapshot_file = NULL;
+		const char *cfg_name = file;
 
-		if ((snapshot_lookup_filename(config_snapshot, file,
-					      &snapshot_file) < 0) &&
-		    (snapshot_lookup_filename(config_snapshot,
-					      OLD_DEFAULT_CFG_FILE,
-					      &snapshot_file) < 0)) {
-			fprintf(stderr,
-				ERRSTR "snapshot_lookup failed for file %s\n",
-				file);
-			exit(EXIT_FAILURE);
+		if (snapshot_lookup_filename(config_snapshot, file,
+					     &snapshot_file) < 0) {
+			cfg_name = OLD_DEFAULT_CFG_FILE;
+			if (snapshot_lookup_filename(config_snapshot, cfg_name,
+						     &snapshot_file) < 0) {
+				fprintf(stderr,
+					ERRSTR
+					"snapshot_lookup failed for file %s\n",
+					file);
+				exit(EXIT_FAILURE);
+			}
 		}
 
 		ret = ini_parse(snapshot_file, cfg_ini_handler, &ctx);
@@ -1857,6 +2113,7 @@ static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 			exit(EXIT_FAILURE);
 		}
 		talloc_free(snapshot_file);
+		parse_dropins(&ctx, cfg_name, DROPINS_FROM_SNAPSHOT);
 
 		// Walk the config, replacing filename with the snapshot equivalent
 		list_for_each(head, vhost, list)
@@ -1901,6 +2158,8 @@ static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 				local_cfg_file);
 			exit(EXIT_FAILURE);
 		}
+		parse_dropins(&ctx, local_cfg_file,
+			      DROPINS_FROM_DIR_TO_SNAPSHOT);
 		list_for_each(head, vhost, list)
 		{
 			size_t index;
@@ -1937,6 +2196,7 @@ static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 		CONFIG_ERROR(local_cfg_file, ret);
 		exit(EXIT_FAILURE);
 	}
+	parse_dropins(&ctx, local_cfg_file, DROPINS_FROM_DIR);
 #endif
 
 	/* Step 2: apply to each named vhost the default vhost's lists that its

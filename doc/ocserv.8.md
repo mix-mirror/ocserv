@@ -123,7 +123,53 @@ configuration file, selects the rules the file is read by. Without it, or with
 `config-version = 2`, an empty value of an option that can be given multiple
 times, as in `route =` or `route = ""`, clears the values given before it, so
 that the values after it replace them; this does not apply to per-user and
-per-group configuration files. Other values are rejected.
+per-group configuration files. `config-version = 2` also enables drop-in
+files, described below. Other values are rejected. An older ocserv ignores
+the option, with a warning, and reads the file by its own rules: it then
+reads no drop-in files.
+
+### Drop-in files
+
+With `config-version = 2`, after the configuration file ocserv reads the files
+of the directory named after it with `.d` appended, which is
+_/etc/ocserv/ocserv.conf.d/_ for the default configuration file. This lets the
+configuration shipped by a package stay unmodified, while the local settings
+and each virtual host are kept in files of their own, which a provisioning
+tool, or a directory mounted into a container, can add or replace.
+
+Only files whose name ends in `.conf` and does not begin with `.` are read,
+including symbolic links to such files; anything else, such as editor or
+package manager backups (`50-site.conf~`, `50-site.conf.rpmnew`), is ignored
+with a note. The files are read in the order of their names, so that a later
+file overrides an earlier one: an option that takes a single value takes the
+last value given, and an option that can be given multiple times adds to the
+values before it, unless it is cleared with an empty value. Each file starts
+outside any section. Since a virtual host takes its default values from the
+options given before its section, a drop-in file must not set an option
+outside a section once a virtual host section was read, in the configuration
+file or an earlier drop-in file; put such options in a file read earlier.
+The authentication options (`auth`, `enable-auth`, `acct`) are best set in the
+local or virtual host files rather than in the shipped configuration file.
+
+As with _sysctl.d_, _tmpfiles.d_ and systemd unit drop-ins, a drop-in file
+name should begin with two digits and a dash, which set its order. ocserv
+uses these ranges:
+
+  * `00`-`49`: files installed by a distribution or another package, such as
+    `10-distro.conf`, which change the defaults of the configuration file;
+  * `50`-`79`: the local settings of the site, such as `50-site.conf`;
+  * `80`-`99`: virtual hosts, one per file, named after the host, such as
+    `80-vpn.example.com.conf`. They come last because no file read after a
+    virtual host section can set an option outside a section.
+
+A package should not install files in the ranges left to the administrator,
+and the administrator should not edit the files a package installs, but
+override them in a file that is read later.
+
+A reload reads the directory again. `ocserv -t` lists the drop-in files it
+reads, and the files it ignores. As an error in any file read on reload stops
+the server, a tool that writes a drop-in file should write it under a name
+that is not read, such as `.50-site.conf.tmp`, and rename it in place.
 
 ## PER-USER AND PER-GROUP CONFIGURATION
 
@@ -357,9 +403,15 @@ should be generated as follows.
 
 ### ocserv's configuration file format
 By default, if no other file is specified, ocserv looks for its configuration
-file at _/etc/ocserv/ocserv.conf_. An example configuration file follows.
+file at _/etc/ocserv/ocserv.conf_, and, with `config-version = 2`, for drop-in
+files in _/etc/ocserv/ocserv.conf.d/_. An example configuration file follows.
 
 @CONFIGFILE@
+
+An example drop-in file, _/etc/ocserv/ocserv.conf.d/80-www.example.com.conf_,
+that adds a virtual host, follows.
+
+@DROPINFILE@
 
 ## IMPLEMENTATION NOTES
 Note that while this server utilizes privilege separation and all

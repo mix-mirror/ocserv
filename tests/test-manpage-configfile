@@ -18,8 +18,10 @@
 # along with ocserv; if not, write to the Free Software Foundation,
 # Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
 
-# Regression test: doc/meson.build must embed doc/sample.config into the
-# generated ocserv.8 in place of the @CONFIGFILE@ placeholder (see
+# Regression test: doc/meson.build must embed doc/ocserv.conf (also
+# doc/sample.config) into the generated ocserv.8 in place of the
+# @CONFIGFILE@ placeholder, and the example drop-in of doc/ocserv.conf.d/ in
+# place of @DROPINFILE@ (see
 # doc/gen-ocserv8-md.sh). This was silently lost once before, when the
 # autoconf->meson migration dropped the sed step that performed the
 # substitution, and ocserv.8 shipped with the literal "@CONFIGFILE@" string
@@ -29,7 +31,7 @@
 
 MANPAGE="${1:-../doc/ocserv.8}"
 
-echo "Testing that ${MANPAGE} embeds sample.config instead of @CONFIGFILE@..."
+echo "Testing that ${MANPAGE} embeds the sample configuration instead of @CONFIGFILE@ and @DROPINFILE@..."
 
 if ! test -f "${MANPAGE}"; then
 	echo "FAIL: generated manpage not found at ${MANPAGE}"
@@ -51,6 +53,18 @@ if ! grep -q 'GROUPNAME' "${MANPAGE}"; then
 	exit 1
 fi
 
-echo " * OK: ${MANPAGE} contains sample.config content and no @CONFIGFILE@ placeholder"
+if grep -q '@DROPINFILE@' "${MANPAGE}"; then
+	echo "FAIL: ${MANPAGE} still contains the literal @DROPINFILE@ placeholder;" \
+	     "the example drop-in was not embedded"
+	exit 1
+fi
+
+if ! grep -q 'vhost:www' "${MANPAGE}"; then
+	echo "FAIL: ${MANPAGE} does not contain the example drop-in (expected" \
+	     "to find vhost:www)"
+	exit 1
+fi
+
+echo " * OK: ${MANPAGE} contains the sample configuration and no placeholder"
 
 exit 0

@@ -167,6 +167,24 @@ cleanup:
 	}
 }
 
+/* Removes the entries of the files whose name begins with @prefix, so that
+ * a file no longer in use is not handed to the processes started later */
+void snapshot_remove_prefix(struct snapshot_t *snapshot, const char *prefix)
+{
+	struct htable_iter iter;
+	size_t len = strlen(prefix);
+	snapshot_entry_t *entry = htable_first(&snapshot->ht, &iter);
+
+	while (entry != NULL) {
+		if (strncmp(entry->name, prefix, len) == 0) {
+			htable_delval(&snapshot->ht, &iter);
+			close(entry->fd);
+			talloc_free(entry);
+		}
+		entry = htable_next(&snapshot->ht, &iter);
+	}
+}
+
 void snapshot_terminate(struct snapshot_t *snapshot)
 {
 	struct htable_iter iter;

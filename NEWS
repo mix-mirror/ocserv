@@ -6,8 +6,13 @@
   that can be given multiple times (e.g., 'route =' or 'route = ""') clears
   the values given before it, in the top-level configuration and in a
   virtual host, where it also stops the option from being inherited.
-  Configuration files without it are read as before. The sample
-  configuration sets config-version = 2.
+  With config-version = 2, the '*.conf' files of the directory named after
+  the configuration file with '.d' appended (e.g., /etc/ocserv/ocserv.conf.d/)
+  are read after it, in name order, so that local settings and virtual
+  hosts can be kept apart from a packaged configuration. Configuration
+  files without it are read as before. The sample configuration, now
+  doc/ocserv.conf (doc/sample.config links to it), sets config-version = 2,
+  and its example virtual host moved to doc/ocserv.conf.d/.
 
 
 * Version 1.6.1 (released 2026-12-05)
