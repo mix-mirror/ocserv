@@ -5,6 +5,7 @@ process: main, sec-mod, worker (shared)
 id-prefix: REQ-CONFIG
 sources:
   - src/config.c
+  - src/config-copy.c
   - src/config-ports.c
   - src/config-kkdcp.c
   - src/subconfig.c
@@ -141,6 +142,45 @@ to overflow the section buffer, MUST both make `ocserv -t` exit non-zero and
 report that the name is too long.
 **Links:** REQ-CONFIG-INIT-001
 
+### REQ-CONFIG-INIT-004 — `config-version = 2` opts into list reset; without it the configuration is parsed as by ocserv 1.6.1
+
+**Requirement:** The option `config-version` selects the rules by which the
+configuration is parsed, so that a configuration written for earlier
+versions keeps its meaning (REQ-GEN-SEC-001 (a)) and the administrator
+opts into the new rules deliberately:
+  - absent or `1`: the rules of ocserv 1.6.1. An empty value of an option
+    that may be given multiple times is handled as before
+    REQ-CONFIG-CFG-014;
+  - `2`: empty values clear such options (REQ-CONFIG-CFG-014).
+`cfg_ini_handler()` MUST reject, as a fatal configuration error naming
+`config-version`, any other value, so that a configuration written for a
+later version is not parsed by rules it was not written for. It MUST
+likewise reject `config-version` anywhere but as the first option of the
+configuration file, outside any section — in a `[vhost:NAME]` section,
+after another option, or a second time — since it changes
+how the lines after it are parsed. The value is read on every parse,
+including a reload and the worker's parse of the snapshot, so a reload
+applies a changed value as it applies any other edit. It has no effect on
+per-user or per-group configuration files (REQ-CONFIG-CFG-006). An older
+ocserv only warns about the unknown option and parses the file by its own
+rules, which `doc/ocserv.8.md` states.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/config.c (`cfg_ini_handler`, `read_config_version`,
+`read_list_option`, `parse_cfg_file`); doc/sample.config
+**Acceptance:** tests/config-inherit.c phase 8 — unit ; local. Positive:
+the cases of REQ-CONFIG-CFG-014 with `config-version = 2` as the first
+line; with no `config-version`, (a) `route = ""` and
+`restrict-user-to-ports = ""` after a value MUST leave that value, (b)
+`dns =` after a value MUST leave both values, the second empty, and (c) a
+named vhost with `route = ""` MUST inherit the default vhost's routes; the
+same with `config-version = 1`. Negative: `config-version = 3`, a
+`config-version` after another option, and one in a `[vhost:NAME]` section
+MUST each fail to parse with exit status 1 and an error naming
+`config-version`; with no `config-version`, `route =` MUST still fail to
+parse.
+**Links:** REQ-CONFIG-CFG-014, REQ-GEN-SEC-001
+
 ---
 
 ## CFG — scope, inheritance, defaults, reload
@@ -153,7 +193,7 @@ report that the name is too long.
 `vhost user`. Every field of `struct cfg_st`/`struct static_cfg_st` in
 `src/vpn.h` MUST carry a matching inline `[scope: ...]` comment.
 `tests/check-config-scope.py` MUST pass, enforcing the following
-cross-references (its checks a–j):
+cross-references (its checks a–m):
   - (a) every `sample.config` option has a scope annotation;
   - (b) every reloadable `[... global]` option has a matching
     `error_on_vhost()` call in `config.c` (REQ-CONFIG-CFG-004);
@@ -176,7 +216,10 @@ cross-references (its checks a–j):
   - (j) every option `src/sup-config/file.c` reads is named, or is an
     alternative spelling of an option named, in the list of options allowed
     in per-user and per-group files that precedes `config-per-user` in
-    `sample.config`.
+    `sample.config`;
+  - (k)–(m) every option that may be given multiple times is read with
+    `READ_LIST` and is documented and tested as cleared by an empty value
+    (REQ-CONFIG-CFG-014).
 **Strength:** MUST
 **Status:** DERIVED
 **Source:** tests/check-config-scope.py (full file); src/vpn.h:224-275
@@ -258,6 +301,8 @@ all vhosts in reverse-add order (default vhost first, per
     named vhost left that field unset (NULL / zero-size / zero-count) —
     "inherit if not set, else keep the vhost's own value"; `acct` is copied
     together with `auth`/`auth_methods` and only then (REQ-CONFIG-CFG-011);
+    a field cleared by an empty value and not given again is set, with no
+    value, and is not inherited (REQ-CONFIG-CFG-014);
   - **exclude** `sup_config_type`: `cfg_alloc_vhost()` pre-sets it to
     `SUP_CONFIG_FILE` (non-zero) for every vhost, so there is no zero
     sentinel to distinguish "not set" from "explicitly set to the default" —
@@ -279,7 +324,7 @@ are intentionally shared read-only module state per the function's
 docstring). Negative: a named vhost that DOES set its own `auth`/cert/key
 MUST keep them — `vhost_inherit_static_config` must not clobber
 explicitly-set values.
-**Links:** REQ-CONFIG-CFG-001, REQ-CONFIG-CFG-002
+**Links:** REQ-CONFIG-CFG-001, REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-014
 
 ### REQ-CONFIG-CFG-004 — `[scope: ... global]` reloadable options MUST be rejected inside `[vhost:NAME]` sections via `error_on_vhost()`
 
@@ -452,11 +497,12 @@ because it came from the protobuf inheritance copy (REQ-CONFIG-CFG-002). It
 MUST NOT write outside the array's allocation. The number of values is given
 only by the corresponding count field; the arrays carry no NULL terminator and
 no code may rely on one. There is no limit on the number of values of an
-option other than available memory. Which values a named vhost ends up with
-is set by REQ-CONFIG-CFG-010.
+option other than available memory. An array holds the values appended
+since the option was last cleared by an empty value (REQ-CONFIG-CFG-014).
+Which values a named vhost ends up with is set by REQ-CONFIG-CFG-010.
 **Strength:** MUST
 **Status:** DERIVED
-**Source:** src/config.c (`_add_multi_line_val`, `READ_MULTI_LINE`);
+**Source:** src/config.c (`_add_multi_line_val`, `add_list_value`);
 src/sup-config/file.c (`READ_RAW_MULTI_LINE`); tests/config-inherit.c
 (`check_many_values`)
 **Acceptance:** tests/config-inherit.c, both after parsing and after
@@ -464,7 +510,8 @@ src/sup-config/file.c (`READ_RAW_MULTI_LINE`); tests/config-inherit.c
 in the named vhost MUST leave each vhost with its own 200, all with the
 expected values, and running the test under ASAN MUST report no
 out-of-bounds access.
-**Links:** REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-006, REQ-CONFIG-CFG-010
+**Links:** REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-006, REQ-CONFIG-CFG-010,
+REQ-CONFIG-CFG-014
 
 ### REQ-CONFIG-CFG-009 — `select-group` entries carry their label, and a named vhost's list replaces the inherited one
 
@@ -515,7 +562,10 @@ an option, the values given in that section MUST replace the inherited value
 as a whole. For an option that may be given multiple times, the vhost MUST end
 up with exactly the values its section lists, in order, and none of the
 default vhost's; an administrator who wants to keep inherited values lists
-them again. Inherited values are never merged with the vhost's own. This
+them again. Inherited values are never merged with the vhost's own. A
+section that clears an option with an empty value (REQ-CONFIG-CFG-014)
+sets it, so a vhost whose section clears an option and gives no value after
+it has no values for it. This
 applies to the reloadable options `route`, `no-route`, `dns`, `nbns`,
 `split-dns`, `custom-header`, `included-http-headers`, `select-group`,
 `restrict-user-to-ports` and `kkdcp`, and to the non-reloadable options
@@ -556,11 +606,13 @@ copied its reloadable configuration (REQ-CONFIG-CFG-002). `kkdcp` is not tied
 to `auth` (REQ-CONFIG-CFG-011): the KKDCP endpoint is served before
 authentication and forwards to the KDC whatever the vhost's methods, and as
 all vhosts share the listening sockets and a client chooses its vhost, an
-inherited endpoint is no more reachable than the default vhost's own. A named
-vhost cannot turn off an inherited `kkdcp`, as with any inherited option.
+inherited endpoint is no more reachable than the default vhost's own. Before
+REQ-CONFIG-CFG-014 a named vhost could not turn off an inherited `kkdcp`, or
+any other inherited option that may be given multiple times; it can now
+clear it with an empty value.
 **Links:** REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-006,
 REQ-CONFIG-CFG-008, REQ-CONFIG-CFG-009, REQ-CONFIG-CFG-011,
-REQ-CONFIG-CFG-012
+REQ-CONFIG-CFG-012, REQ-CONFIG-CFG-014
 
 ### REQ-CONFIG-CFG-011 — `auth`, `enable-auth` and `acct` are inherited together: a vhost that sets `auth` inherits none of them
 
@@ -586,7 +638,9 @@ All three are read at startup only, so the group is decided once and a
 reload neither changes nor re-checks it. Other options used by an
 authentication method (`kkdcp`, `ca-cert`, `crl`, `cert-user-oid`,
 `cert-group-oid` and the like) are not part of this group; each is inherited
-on its own (REQ-CONFIG-CFG-010).
+on its own (REQ-CONFIG-CFG-010). An empty `auth` or `enable-auth`
+(REQ-CONFIG-CFG-014) sets that option; a vhost left with no `auth` value
+is rejected (REQ-CONFIG-ERR-001).
 **Strength:** MUST
 **Status:** DERIVED
 **Source:** src/config.c (`parse_cfg_file`, `refuse_without_auth`,
@@ -612,7 +666,7 @@ on that is now rejected, as announced in NEWS. As the three are read at
 startup only, a reload that makes a section invalid under this requirement
 is accepted and the restart rejects it, like any other non-reloadable option.
 **Links:** REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-004,
-REQ-CONFIG-CFG-010
+REQ-CONFIG-CFG-010, REQ-CONFIG-CFG-014
 
 ### REQ-CONFIG-CFG-012 — A session receives its own routes, the vhost's when it has none or `append-routes` is set, then the exposed iroutes unless it is a full tunnel
 
@@ -727,6 +781,92 @@ because, after validation, it cannot be told apart from `0.0.0.0/0` and
 covers the same addresses. `::/0` is not recognized.
 **Links:** REQ-CONFIG-CFG-006, REQ-CONFIG-CFG-012, REQ-MAIN-SEC-008,
 REQ-MAIN-NET-007, REQ-WORKER-NET-008, REQ-PROTO-CONN-007
+
+### REQ-CONFIG-CFG-014 — An empty value clears an option that may be given multiple times
+
+**Requirement:** When `config-version` is 2 (REQ-CONFIG-INIT-004), in the
+configuration file, a line that gives an option that may be given
+multiple times a value that is empty after the removal of surrounding
+spaces and double quotes applied to every value (`sanitize_config_value()`)
+— such as `route =` or `route = ""` — MUST clear the values of that option
+given before it in the same scope during the current parse, and MUST NOT
+add a value. Values given after it are added as usual, so that they
+replace the values before it instead of only adding to them. The scope is
+the default vhost for a line outside any section, and the named vhost for a
+line in a `[vhost:NAME]` section, including that vhost's other sections.
+  - The options are `auth`, `enable-auth`, `server-cert`, `server-key`,
+    `route`, `no-route`, `dns` (with its spellings `ipv4-dns` and
+    `ipv6-dns`, which are one option, REQ-CONFIG-CFG-010), `nbns` (with
+    `ipv4-nbns` and `ipv6-nbns`), `split-dns`, `custom-header`,
+    `included-http-headers`, `select-group`, `restrict-user-to-ports` and
+    `kkdcp`.
+  - An option cleared and not given again has no values. In a named vhost
+    it is set, with no values, and MUST NOT be inherited from the default
+    vhost (REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-010); an empty `auth` or
+    `enable-auth` sets that option (REQ-CONFIG-CFG-011). A vhost left
+    without `auth`, `server-cert` or `server-key` this way is
+    misconfigured, and the configuration MUST then be rejected by
+    `check_cfg()` (REQ-CONFIG-ERR-001).
+  - The handling of an empty value of an option that takes a single value
+    MUST NOT change, nor the handling of any value in a per-user or
+    per-group configuration file (REQ-CONFIG-CFG-006).
+  - When `config-version` is absent or 1, an empty value of these options
+    MUST be handled as before this requirement (see the Note), and a named
+    vhost's option MUST be inherited exactly as before.
+  - So that a new option of this kind cannot be added without being
+    cleared by an empty value, `read_list_option()` MUST read every such
+    option, and only through the `READ_LIST` macro (or `READ_STRINGS`,
+    built on it), which both adds a value and clears the option; no other
+    code of `cfg_ini_handler()` or `read_list_option()` may change such an
+    option's values. The options it reads MUST be those the description of
+    `config-version` in `sample.config` lists, and each MUST be cleared in
+    tests/config-inherit.c.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/config.c (`READ_LIST`, `READ_STRINGS`,
+`read_list_option`, `cfg_ini_handler`, `sanitize_config_value`,
+`parse_cfg_file`, `load_kkdcp`, `vhost_inherit_static_config`);
+src/config-ports.c (`cfg_parse_ports`); src/config-copy.c (`set_lists`);
+tests/config-inherit.c (`check_list_reset`)
+**Acceptance:** tests/config-inherit.c phase 8 — unit ; local — each case
+both after parsing and after `reload_cfg_file()`: (a) in the default vhost,
+`route = A`, `route =`, `route = B` MUST leave only `B`, and likewise for
+`dns`, with `x =` and `x = ""` both; clearing `server-cert`, `server-key`
+and `auth` and giving them again MUST leave only the new values, which a
+named vhost that does not set them inherits; clearing `enable-auth` MUST
+leave no secondary method; (b) for each option listed above other than
+`auth`, `enable-auth`, `server-cert` and `server-key`, with `dns` cleared
+through its spelling `ipv6-dns`, the default vhost giving values and a
+named vhost clearing the option MUST leave the named vhost with no values
+and the default vhost with its own; (c) a named vhost giving `route = C`
+in one section and clearing `route` in a later section of the same vhost
+MUST have no routes. Negative: (d) a named vhost whose section has only
+`auth =`, and one whose section has only `server-cert =` and
+`server-key =`, MUST fail to parse with exit status 1 and an error naming
+the option and the vhost; (e) `keepalive = ""` after `keepalive = 10`, and
+`banner = ""` after a `banner` value, MUST leave `10` and that `banner`;
+(f) clearing an option in a named vhost MUST NOT change the default vhost's
+values, nor those of another named vhost that does not set it.
+tests/check-config-scope.py (REQ-CONFIG-CFG-001) MUST count the options
+of `read_list_option()` as options `cfg_ini_handler()` reads, and MUST
+fail (k) when `cfg_ini_handler()` or `read_list_option()` changes a list
+other than through `READ_LIST` or `READ_STRINGS` (a call that adds to a
+list, or a reference to a list's count), (l) when an option
+`read_list_option()` reads is missing from the description of
+`config-version` in `sample.config` or the reverse, and (m) when no line
+of tests/config-inherit.c clears one of them with an empty value.
+**Note:** before this requirement an empty value of these options was
+appended as an empty value (`dns`, `nbns`, `split-dns`, `custom-header`,
+`included-http-headers`, `select-group`), rejected at startup (`route`,
+`no-route`, `restrict-user-to-ports`, `auth`, `server-cert`), or, when
+written as `""`, silently ignored. With `config-version = 2` the last case
+can remove a restriction, for example `restrict-user-to-ports = ""` after
+`restrict-user-to-ports = tcp(22)`; as this needs the administrator to opt
+in, it meets REQ-GEN-SEC-001 (a), and configurations without the option
+keep the old handling.
+**Links:** REQ-CONFIG-INIT-004, REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-006,
+REQ-CONFIG-CFG-008, REQ-CONFIG-CFG-010, REQ-CONFIG-CFG-011,
+REQ-CONFIG-ERR-001, REQ-GEN-SEC-001
 
 ---
 

@@ -112,6 +112,19 @@ Furthermore, certain configuration options specified are not-reloadable and a
 change only takes effect when restarting the server. These options are marked
 as `(non-reloadable)` in their scope annotation.
 
+Some options can be given multiple times, and each occurrence adds a value:
+`auth`, `enable-auth`, `server-cert`, `server-key`, `route`, `no-route`, `dns`,
+`nbns`, `split-dns`, `custom-header`, `included-http-headers`, `select-group`,
+`restrict-user-to-ports` and `kkdcp`.
+
+The option `config-version`, which must be the first option of the
+configuration file, selects the rules the file is read by. Without it, or with
+`config-version = 1`, the file is read as by ocserv 1.6.1. With
+`config-version = 2`, an empty value of an option that can be given multiple
+times, as in `route =` or `route = ""`, clears the values given before it, so
+that the values after it replace them; this does not apply to per-user and
+per-group configuration files. Other values are rejected.
+
 ## PER-USER AND PER-GROUP CONFIGURATION
 
 Options with *vhost user* scope may be further overridden for individual users or
@@ -153,7 +166,9 @@ it does not set. When it sets an option, its value replaces the top-level one.
 This also holds for options that can be given multiple times, such as `route`,
 `dns`, `select-group` or `server-cert`: if a virtual host section sets the
 option at all, the virtual host uses only the values listed in its section,
-and none of the top-level ones.
+and none of the top-level ones. With `config-version = 2`, a virtual host that
+clears such an option with an empty value. For example, a `route =` line in
+its section gives it no routes, even if the top-level configuration has some.
 
 The options `auth`, `enable-auth` and `acct` are inherited together. A virtual
 host that sets `auth` uses only the `enable-auth` and `acct` of its own section,
