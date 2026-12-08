@@ -2,12 +2,14 @@ ronn = find_program('ronn', required: false)
 sh   = find_program('sh')
 
 if ronn.found()
-  # ocserv.8.md embeds sample.config in place of the @CONFIGFILE@ placeholder
-  # before being handed to ronn.
+  # ocserv.8.md embeds ocserv.conf and the example drop-in in place of the
+  # @CONFIGFILE@ and @DROPINFILE@ placeholders before being handed to ronn.
   ocserv_md = custom_target('ocserv.8.md-with-config',
-    input:   ['gen-ocserv8-md.sh', 'ocserv.8.md', 'sample.config'],
+    input:   ['gen-ocserv8-md.sh', 'ocserv.8.md', 'ocserv.conf',
+              'ocserv.conf.d' / '80-www.example.com.conf'],
     output:  'ocserv.8.md',
-    command: [sh, '@INPUT0@', '@INPUT1@', '@INPUT2@', '@OUTPUT@'],
+    command: [sh, '@INPUT0@', '@INPUT1@', '@INPUT2@', '@INPUT3@',
+              '@OUTPUT@'],
   )
   ocserv8_manpage = custom_target('ocserv.8',
     input:       ocserv_md,

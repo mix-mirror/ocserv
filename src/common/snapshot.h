@@ -47,6 +47,13 @@ void snapshot_terminate(struct snapshot_t *snapshot);
 int snapshot_create(struct snapshot_t *snapshot, const char *filename);
 
 /**
+ * snapshot_remove_prefix - remove the snapshots of files no longer in use
+ * @snapshot: file snapshot collection
+ * @prefix: the beginning of the names of the files to remove
+ */
+void snapshot_remove_prefix(struct snapshot_t *snapshot, const char *prefix);
+
+/**
  * snapshot_entry_count - get a count of the entries
  * @snapshot: file snapshot collection
  */

@@ -1,0 +1,122 @@
+#!/bin/bash
+#
+# Copyright (C) 2026 Nikos Mavrogiannopoulos
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Tests the drop-ins of <configuration file>.d/ (REQ-CONFIG-INIT-005): the
+# notes of -t, that workers parse them from the snapshot, and that a reload
+# reads the directory again (REQ-CONFIG-SEC-001). Their parsing rules are
+# tested by config-inherit.
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+NO_NEED_ROOT=1
+TMPFILE=ocserv-dropins.$$.tmp
+PIDFILE=ocserv-pid.$$.tmp
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+eval "${GETPORT}"
+
+function finish {
+  set +e
+  echo " * Cleaning up..."
+  test -n "${PIDFILE}" && test -f "${PIDFILE}" && kill $(cat ${PIDFILE}) >/dev/null 2>&1
+  test -n "${PIDFILE}" && rm -f ${PIDFILE} >/dev/null 2>&1
+  test -n "${CONFIG}" && rm -rf ${CONFIG} ${CONFIG}.d >/dev/null 2>&1
+  test -n "${TMPFILE}" && rm -f ${TMPFILE} >/dev/null 2>&1
+}
+trap finish EXIT
+
+# get_banner: prints what a client receives before logging in
+get_banner() {
+	( echo "test" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT $ADDRESS:$PORT -u test --servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= --cookieonly >${TMPFILE} 2>&1 ) ||
+		fail $PID "Could not receive cookie from server"
+}
+
+echo "Testing configuration drop-ins... "
+
+update_config test1.config
+sed -i '1i config-version = 2' ${CONFIG}
+DROPINS=${CONFIG}.d
+mkdir ${DROPINS}
+
+echo 'pre-login-banner = "Drop-in banner one"' >${DROPINS}/50-banner.conf
+echo 'keepalive = 20' >${DROPINS}/40-keepalive.conf
+for name in x.conf~ x.conf.bak .x.conf.swp; do
+	echo 'route = not-a-route' >${DROPINS}/${name}
+done
+
+# -t names the drop-ins it parses, in order, and the entries it skips,
+# except the hidden ones
+${SERV} -c ${CONFIG} -t >${TMPFILE} 2>&1
+if test $? != 0; then
+	echo "FAIL: expected -t to accept the configuration, got:"
+	cat ${TMPFILE}
+	exit 1
+fi
+
+first=$(grep -n "parsing drop-in .*/40-keepalive.conf" ${TMPFILE} | cut -d: -f1)
+second=$(grep -n "parsing drop-in .*/50-banner.conf" ${TMPFILE} | cut -d: -f1)
+if test -z "${first}" || test -z "${second}" || test "${first}" -ge "${second}"; then
+	echo "FAIL: expected notes parsing 40-keepalive.conf, then 50-banner.conf, got:"
+	cat ${TMPFILE}
+	exit 1
+fi
+
+for name in x.conf~ x.conf.bak; do
+	if ! grep -q "ignoring .*/${name}" ${TMPFILE}; then
+		echo "FAIL: expected a note ignoring ${name}, got:"
+		cat ${TMPFILE}
+		exit 1
+	fi
+done
+if grep -q "\.x\.conf\.swp" ${TMPFILE}; then
+	echo "FAIL: expected no note about the hidden .x.conf.swp, got:"
+	cat ${TMPFILE}
+	exit 1
+fi
+
+# workers parse the drop-ins (from the snapshot, on Linux)
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+
+echo "Connecting to obtain the banner of the drop-in... "
+get_banner
+if ! grep -q "Drop-in banner one" ${TMPFILE}; then
+	echo "FAIL: expected the client to receive 'Drop-in banner one', got:"
+	cat ${TMPFILE}
+	exit 1
+fi
+
+# a reload reads the directory again: the removed drop-in no longer applies
+rm -f ${DROPINS}/50-banner.conf
+echo 'pre-login-banner = "Drop-in banner two"' >${DROPINS}/60-banner.conf
+kill -HUP ${PID}
+sleep 3
+
+echo "Connecting after the drop-in was replaced and the server reloaded... "
+get_banner
+if ! grep -q "Drop-in banner two" ${TMPFILE} || grep -q "Drop-in banner one" ${TMPFILE}; then
+	echo "FAIL: expected the client to receive only 'Drop-in banner two', got:"
+	cat ${TMPFILE}
+	exit 1
+fi
+
+exit 0

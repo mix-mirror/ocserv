@@ -14,7 +14,9 @@ sources:
   - src/vpn.h
   - src/vhost.h
   - src/inih/ini.h
+  - src/common/snapshot.c
   - doc/sample.config
+  - doc/ocserv.conf.d/80-www.example.com.conf
   - tests/check-config-scope.py
   - tests/config-inherit.c
 ---
@@ -40,8 +42,9 @@ field-by-field copy for the latter.
 
 ### REQ-CONFIG-INIT-001 — `ocserv.conf` is parsed as INI with `[vhost:<name>]` sections; the unnamed/first vhost is the default
 
-**Requirement:** `parse_cfg_file()` MUST parse the configuration file with
-`ini_parse()` and `cfg_ini_handler()`. A line with no enclosing section
+**Requirement:** `parse_cfg_file()` MUST parse the configuration file, and
+then its drop-ins (REQ-CONFIG-INIT-005), with `ini_parse()` and
+`cfg_ini_handler()`. A line with no enclosing section
 applies to the **default vhost** (`vhost->name == NULL`, always the list
 tail per `default_vhost()`). A section header `[vhost:<name>]` MUST select
 or create (`vhost_add()`) a named vhost for all subsequent lines until the
@@ -62,7 +65,8 @@ and no other vhost sections MUST produce exactly two `vhost_cfg_st` entries
 one, `find_vhost(head, NULL)` and `find_vhost(head, "unknown")` MUST both
 return the default. Negative: a config containing `[bogus]` MUST NOT abort
 parsing (line ignored, warning printed on first parse only).
-**Links:** REQ-CONFIG-INIT-003, REQ-CONFIG-CFG-002, REQ-CONFIG-CFG-003
+**Links:** REQ-CONFIG-INIT-003, REQ-CONFIG-INIT-005, REQ-CONFIG-CFG-002,
+REQ-CONFIG-CFG-003
 
 ### REQ-CONFIG-INIT-002 — Two-tier per-vhost config: `ReloadableConfig` (SIGHUP-reloadable) vs `static_cfg_st` (restart-only)
 
@@ -142,7 +146,7 @@ to overflow the section buffer, MUST both make `ocserv -t` exit non-zero and
 report that the name is too long.
 **Links:** REQ-CONFIG-INIT-001
 
-### REQ-CONFIG-INIT-004 — `config-version = 2` opts into list reset; without it the configuration is parsed as by ocserv 1.6.1
+### REQ-CONFIG-INIT-004 — `config-version = 2` opts into list reset and drop-ins; without it the configuration is parsed as by ocserv 1.6.1
 
 **Requirement:** The option `config-version` selects the rules by which the
 configuration is parsed, so that a configuration written for earlier
@@ -150,20 +154,22 @@ versions keeps its meaning (REQ-GEN-SEC-001 (a)) and the administrator
 opts into the new rules deliberately:
   - absent or `1`: the rules of ocserv 1.6.1. An empty value of an option
     that may be given multiple times is handled as before
-    REQ-CONFIG-CFG-014;
-  - `2`: empty values clear such options (REQ-CONFIG-CFG-014).
+    REQ-CONFIG-CFG-014, and no drop-in directory is read
+    (REQ-CONFIG-INIT-005);
+  - `2`: empty values clear such options (REQ-CONFIG-CFG-014) and drop-ins
+    are read (REQ-CONFIG-INIT-005).
 `cfg_ini_handler()` MUST reject, as a fatal configuration error naming
 `config-version`, any other value, so that a configuration written for a
 later version is not parsed by rules it was not written for. It MUST
 likewise reject `config-version` anywhere but as the first option of the
 configuration file, outside any section — in a `[vhost:NAME]` section,
-after another option, or a second time — since it changes
+after another option, a second time, or in a drop-in — since it changes
 how the lines after it are parsed. The value is read on every parse,
 including a reload and the worker's parse of the snapshot, so a reload
 applies a changed value as it applies any other edit. It has no effect on
 per-user or per-group configuration files (REQ-CONFIG-CFG-006). An older
 ocserv only warns about the unknown option and parses the file by its own
-rules, which `doc/ocserv.8.md` states.
+rules: drop-ins are then not read, which `doc/ocserv.8.md` states.
 **Strength:** MUST
 **Status:** DERIVED
 **Source:** src/config.c (`cfg_ini_handler`, `read_config_version`,
@@ -179,7 +185,122 @@ same with `config-version = 1`. Negative: `config-version = 3`, a
 MUST each fail to parse with exit status 1 and an error naming
 `config-version`; with no `config-version`, `route =` MUST still fail to
 parse.
-**Links:** REQ-CONFIG-CFG-014, REQ-GEN-SEC-001
+**Links:** REQ-CONFIG-INIT-005, REQ-CONFIG-CFG-014, REQ-GEN-SEC-001
+
+### REQ-CONFIG-INIT-005 — The `*.conf` files of `<configuration file>.d/` are parsed after the configuration file, in name order
+
+**Requirement:** When `config-version` is 2 (REQ-CONFIG-INIT-004), after
+the configuration file `parse_cfg_file()` MUST parse the *drop-ins* of the
+directory whose path is the configuration file's path followed by `.d`;
+otherwise no drop-in directory is read. The configuration file is the one
+given with `-c`, else `/etc/ocserv/ocserv.conf`, else `/etc/ocserv.conf`
+when `parse_cfg_file()` fell back to it; the directory is therefore
+`/etc/ocserv/ocserv.conf.d/` for the default file. This lets the upstream
+and distribution defaults stay in a configuration file that the
+administrator does not edit, while the site configuration and each virtual
+host live in their own files, which a package upgrade, a provisioning tool,
+or a directory mounted into a container (such as a Kubernetes ConfigMap) can
+add or replace independently.
+  - A drop-in is a directory entry whose name ends in `.conf`, does not
+    begin with `.`, and that `stat()`, following symbolic links, reports as
+    a regular file; a symbolic link to a regular file is therefore a
+    drop-in, as the files of a ConfigMap mount are. Every other entry MUST
+    be skipped: editor and package-manager leftovers (`50-site.conf~`,
+    `.50-site.conf.swp`, `50-site.conf.bak`, `50-site.conf.rpmnew`,
+    `50-site.conf.dpkg-dist`), and, whatever their name, directories,
+    dangling symbolic links, and FIFOs, sockets and devices, which are not
+    configuration and of which a FIFO would block the parse.
+  - Drop-ins MUST be parsed in ascending byte-wise (`strcmp()`) order of
+    their names, independent of the locale. Each is parsed with
+    `ini_parse()` and `cfg_ini_handler()` on the same parse state as the
+    configuration file, so that each drop-in begins outside any section; a
+    later value of an option that takes a single value replaces an earlier
+    one; the values of an option that may be given multiple times are added
+    in that order (and cleared per REQ-CONFIG-CFG-014); and a
+    `[vhost:NAME]` section naming a virtual host seen earlier continues it
+    (REQ-CONFIG-INIT-001). A drop-in MUST NOT set an option outside a
+    section after a named virtual host was entered (REQ-CONFIG-INIT-006).
+  - If the directory does not exist, the configuration MUST be parsed
+    exactly as without this requirement. Any other failure to read the
+    directory, or to read a drop-in, MUST be fatal as a failure to read the
+    configuration file is. An error found while a drop-in is parsed — a line
+    the INI parser or `cfg_ini_handler()` rejects — MUST be reported with
+    the drop-in's path and line number; one found when the whole
+    configuration is checked after parsing is reported as for the
+    configuration file, which names neither.
+  - On startup and with `-t`, but not on reload and not in a worker, ocserv
+    MUST print a note naming each drop-in it parses, in order, and a note
+    naming each skipped entry whose name does not begin with `.`.
+  - A reload (REQ-CONFIG-CFG-007) MUST read the directory again, so that a
+    drop-in that was added, changed or removed takes effect as the same
+    edit of the configuration file would, including the distinction between
+    reloadable and non-reloadable options.
+How the worker obtains the drop-ins is set by REQ-CONFIG-SEC-001.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/config.c (`parse_dropins`, `list_dropins`,
+`is_dropin_name`, `parse_cfg_file`, `cfg_ini_handler`, `reload_cfg_file`);
+tests/config-inherit.c (`check_dropins`); tests/test-config-dropins
+**Acceptance:** tests/config-inherit.c phase 9 — unit ; local — each case
+both after parsing and after `reload_cfg_file()`. Positive: (a)
+`60-b.conf`, created before `50-a.conf`, and `50-a.conf` setting
+`keepalive` MUST leave `60-b.conf`'s value over the configuration file's;
+(b) a drop-in with a `[vhost:NAME]` section MUST add that virtual host;
+(c) a drop-in clearing `route` and giving another value MUST leave only the
+drop-in's route (REQ-CONFIG-CFG-014); (d) a drop-in that is a symbolic link
+to a regular file MUST be parsed. Negative: (e) entries named `x.conf~`,
+`x.conf.bak`, `.x.conf.swp`, `x.conf.rpmnew`, `x.conf.dpkg-dist`, a
+directory named `y.conf`, a FIFO named `f.conf` (which MUST NOT block the
+parse), and a dangling symbolic link named `z.conf`, each holding a line
+that would be fatal if parsed, MUST be skipped; (f) a drop-in with a line
+that is not an option, and one with an invalid `restrict-user-to-ports`,
+MUST each fail to parse with exit status 1 and an error naming the
+drop-in's path; (g)
+without `config-version = 2`, a `.d` directory holding such a drop-in MUST
+NOT be read; (h) a configuration without a `.d` directory MUST behave as
+before — the existing test suite. tests/test-config-dropins —
+positive/negative ; local: (i) `-t` MUST print the parsed drop-ins in
+order, and a note for each skipped entry of (e) but `.x.conf.swp`, and no
+note for it; (j) a `pre-login-banner` set by a drop-in MUST reach a client,
+and after the drop-in is replaced by another that sets a different one and
+the server is reloaded, a new client MUST receive only the new one.
+**Links:** REQ-CONFIG-INIT-001, REQ-CONFIG-INIT-004, REQ-CONFIG-INIT-006,
+REQ-CONFIG-CFG-007, REQ-CONFIG-CFG-014, REQ-CONFIG-SEC-001
+
+### REQ-CONFIG-INIT-006 — A drop-in MUST NOT set an option outside a section once a named virtual host was entered
+
+**Requirement:** While parsing a drop-in (REQ-CONFIG-INIT-005),
+`cfg_ini_handler()` MUST reject, as a fatal configuration error naming the
+drop-in's path, the line number and the option, a line outside any section
+if a named virtual host has already taken its copy of the default virtual
+host's configuration during the current parse (REQ-CONFIG-CFG-002), whether
+its section was in the configuration file, in an earlier drop-in, or earlier
+in the same drop-in. That copy is taken when the virtual host's section is
+first entered, so such a line would apply to the default virtual host and to
+the virtual hosts whose sections come later, but not to the ones already
+entered: the outcome would depend on file names that a package or a
+provisioning tool chooses independently. The rule applies to every option,
+including those a named virtual host inherits after parsing
+(REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-011), so that it is the same for all
+options. It applies on reload as on startup. It does not apply to the
+configuration file itself, whose ordering is unchanged
+(REQ-CONFIG-CFG-002).
+**Strength:** MUST NOT
+**Status:** DERIVED
+**Source:** src/config.c (`cfg_ini_handler`, `named_vhost_entered`,
+`parse_dropins`)
+**Acceptance:** tests/config-inherit.c phase 9 — unit ; local.
+Negative: a configuration file with a `[vhost:a]` section and a drop-in
+setting `dns` outside a section MUST fail to parse with exit status 1 and
+an error naming the drop-in and `dns`; so MUST a drop-in that has a `[vhost:a]`
+section followed by a drop-in setting `dns` outside a section; so MUST a
+drop-in setting `config-version` (REQ-CONFIG-INIT-004). Positive: a drop-in
+`10-global.conf` setting options outside a section, followed by
+`50-vhost.conf` with a `[vhost:a]` section, MUST be accepted, with `a`
+inheriting those options. Within a single file no option can follow a
+section outside it, as an INI section lasts until the next one, so the
+ordering of REQ-CONFIG-CFG-002 can only be broken across files.
+**Links:** REQ-CONFIG-INIT-005, REQ-CONFIG-CFG-002
 
 ---
 
@@ -187,7 +308,9 @@ parse.
 
 ### REQ-CONFIG-CFG-001 — Every config option has exactly one of five `[scope: ...]` annotations, enforced by `tests/check-config-scope.py`
 
-**Requirement:** Every option documented in `doc/sample.config` MUST carry a
+**Requirement:** Every option documented in `doc/sample.config` (a link to
+`doc/ocserv.conf`) and in the example drop-ins of `doc/ocserv.conf.d/`,
+which the checks below read as one file, MUST carry a
 `# [scope: ...]` annotation from a closed vocabulary of five values:
 `global (non-reloadable)`, `vhost (non-reloadable)`, `global`, `vhost`,
 `vhost user`. Every field of `struct cfg_st`/`struct static_cfg_st` in
@@ -275,14 +398,15 @@ vhost's `ReloadableConfig` **as parsed up to that point in the file** — if
 `[vhost:...]` sections last" is violated (a default-vhost option appears
 *after* a `[vhost:NAME]` section in the file), that option will **not** be
 inherited by vhosts whose `[vhost:NAME]` section already triggered the
-copy. This ordering dependency is not validated by `check_cfg()` or
+copy. In drop-ins this ordering is enforced by REQ-CONFIG-INIT-006; within
+the configuration file it is not validated by `check_cfg()` or
 documented in `doc/ocserv.8.md`/`doc/sample.config`. `[CANDIDATE for doc
 addition]`: document the required section ordering, or `[OPEN]`: consider
 deferring the inheritance copy to the post-parse loop
 (`src/config.c:1700-1799`, where `vhost_inherit_static_config()` already
 runs) so it is order-independent like REQ-CONFIG-CFG-003.
 **Links:** REQ-CONFIG-CFG-001, REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-005,
-REQ-CONFIG-CFG-007
+REQ-CONFIG-CFG-007, REQ-CONFIG-INIT-006
 
 ### REQ-CONFIG-CFG-003 — Named vhosts inherit `static_cfg_st` fields via `vhost_inherit_static_config()`, run once after the full file is parsed
 
@@ -469,8 +593,9 @@ long-lived references that survive a reload, unlike main's in-flight
 `proc_st` workers) and likewise resets `cfg_inherited = 0`; (c) for every
 vhost with `config == NULL`, call `cfg_new()` (re-applying defaults, REQ-
 CONFIG-CFG-005); (d) re-run `parse_cfg_file()` with `CFG_FLAG_RELOAD` (and
-`CFG_FLAG_SECMOD` if `sec_mod`). Separately, `clear_old_configs()` MUST be
-called periodically (or after reload) to walk each vhost's `attic` and
+`CFG_FLAG_SECMOD` if `sec_mod`), which parses the configuration file and
+its drop-ins again (REQ-CONFIG-INIT-005). Separately, `clear_old_configs()`
+MUST be called periodically (or after reload) to walk each vhost's `attic` and
 `talloc_free()` any entry whose `*usage_count` has dropped to 0, releasing
 the old `ReloadableConfig` once no in-flight worker still references it.
 **Strength:** MUST
@@ -785,15 +910,18 @@ REQ-MAIN-NET-007, REQ-WORKER-NET-008, REQ-PROTO-CONN-007
 ### REQ-CONFIG-CFG-014 — An empty value clears an option that may be given multiple times
 
 **Requirement:** When `config-version` is 2 (REQ-CONFIG-INIT-004), in the
-configuration file, a line that gives an option that may be given
+configuration file and its drop-ins (REQ-CONFIG-INIT-005), a line that gives
+an option that may be given
 multiple times a value that is empty after the removal of surrounding
 spaces and double quotes applied to every value (`sanitize_config_value()`)
 — such as `route =` or `route = ""` — MUST clear the values of that option
 given before it in the same scope during the current parse, and MUST NOT
 add a value. Values given after it are added as usual, so that they
-replace the values before it instead of only adding to them. The scope is
-the default vhost for a line outside any section, and the named vhost for a
-line in a `[vhost:NAME]` section, including that vhost's other sections.
+replace the values before it instead of only adding to them; a drop-in can
+so replace a list set by the configuration file or an earlier drop-in. The
+scope is the default vhost for a line outside any section, and the named
+vhost for a line in a `[vhost:NAME]` section, including that vhost's other
+sections, in any file.
   - The options are `auth`, `enable-auth`, `server-cert`, `server-key`,
     `route`, `no-route`, `dns` (with its spellings `ipv4-dns` and
     `ipv6-dns`, which are one option, REQ-CONFIG-CFG-010), `nbns` (with
@@ -864,9 +992,9 @@ can remove a restriction, for example `restrict-user-to-ports = ""` after
 `restrict-user-to-ports = tcp(22)`; as this needs the administrator to opt
 in, it meets REQ-GEN-SEC-001 (a), and configurations without the option
 keep the old handling.
-**Links:** REQ-CONFIG-INIT-004, REQ-CONFIG-CFG-003, REQ-CONFIG-CFG-006,
-REQ-CONFIG-CFG-008, REQ-CONFIG-CFG-010, REQ-CONFIG-CFG-011,
-REQ-CONFIG-ERR-001, REQ-GEN-SEC-001
+**Links:** REQ-CONFIG-INIT-004, REQ-CONFIG-INIT-005, REQ-CONFIG-CFG-003,
+REQ-CONFIG-CFG-006, REQ-CONFIG-CFG-008, REQ-CONFIG-CFG-010,
+REQ-CONFIG-CFG-011, REQ-CONFIG-ERR-001, REQ-GEN-SEC-001
 
 ---
 
@@ -886,13 +1014,26 @@ snapshot equivalents via `replace_file_with_snapshot()`. The non-worker path
 cert/DH-params/OCSP-response files, so the snapshots the worker later reads
 are root-controlled copies taken at main/sec-mod's privilege level, not
 paths the unprivileged worker resolves itself.
+
+The same applies to drop-ins (REQ-CONFIG-INIT-005). Main and sec-mod MUST
+call `snapshot_create()` for each drop-in they parse, under its path. The
+worker MUST take its drop-ins from the snapshot entries whose path is in
+the drop-in directory and whose name meets the drop-in naming rule of
+REQ-CONFIG-INIT-005, and parse them after the configuration file in the
+order that requirement sets; it MUST NOT open or list the drop-in
+directory. On every parse, main MUST remove from the snapshot the entries
+of drop-ins it no longer parses, so that a worker started after a reload
+parses exactly the drop-ins main parsed.
 **Strength:** MUST
 **Status:** DERIVED
-**Source:** src/config.c:1592-1673 (`PROC_FS_SUPPORTED` branch of
-`parse_cfg_file`)
+**Source:** src/config.c (`parse_cfg_file`, `PROC_FS_SUPPORTED` branch;
+`parse_dropins`, `list_snapshot_dropins`); src/common/snapshot.c
+(`snapshot_create`, `snapshot_remove_prefix`, `snapshot_first`,
+`snapshot_next`)
 **Divergence**: on non-`PROC_FS_SUPPORTED` (BSD) builds, this snapshot
-indirection does not exist — `src/config.c:1674-1694` has the worker parse
-the live file path directly, same as main/sec-mod. Per `AGENTS.md`'s BSD
+indirection does not exist — `parse_cfg_file()` has the worker parse
+the live file path directly, same as main/sec-mod, and read the drop-in
+directory itself. Per `AGENTS.md`'s BSD
 best-effort policy, this is an accepted platform difference, not a defect,
 but it does mean the SEC property above is Linux-only — `[REVIEW]`: confirm
 whether worker-side TLS/cert paths on BSD builds are otherwise protected by
@@ -902,8 +1043,12 @@ outside its seccomp profile" rule).
 **Acceptance:** [SEC] — on Linux, confirm the worker process's open file
 descriptors for cert/key/CRL/config files resolve under the snapshot
 directory (e.g. `/proc/<pid>/fd`), not the configured `server-cert`/
-`ocserv.conf` paths.
-**Links:** —
+`ocserv.conf` paths. tests/test-config-dropins — positive/negative ; local:
+a `pre-login-banner` set in a drop-in MUST reach a client, which shows the
+worker parsed the drop-in's snapshot; after the drop-in is replaced by
+another and the server reloaded, a new client MUST NOT receive the removed
+drop-in's banner.
+**Links:** REQ-CONFIG-INIT-005
 
 ### REQ-CONFIG-SEC-002 — `get_sup_config()` treats `username`/`groupname` as untrusted and cannot be made to read outside `per-user-dir`/`per-group-dir`
 
@@ -1005,4 +1150,5 @@ partially-valid config. Positive: the same config with the netmask present
   `--test`, `--pid-file`, etc., `src/config.c` `getopt` handling): out of
   scope for this pass — these select *which* file is parsed and how the
   process behaves around parsing (foreground vs daemonize, test-and-exit),
-  not configuration *content* semantics.
+  not configuration *content* semantics. The file selected by `-c` also
+  selects the drop-in directory (REQ-CONFIG-INIT-005).

@@ -23,6 +23,8 @@
 #include <unistd.h>
 #include <inttypes.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <talloc.h>
 
 #include "../src/main.h"
@@ -107,6 +109,11 @@ int snapshot_create(struct snapshot_t *snap, const char *file)
 	(void)snap;
 	(void)file;
 	return 0;
+}
+void snapshot_remove_prefix(struct snapshot_t *snap, const char *prefix)
+{
+	(void)snap;
+	(void)prefix;
 }
 void snapshot_terminate(struct snapshot_t *snap)
 {
@@ -308,13 +315,15 @@ static void write_options_config(const char *path, const char *srcdir,
 	}
 
 	write_default_vhost(f, srcdir);
-	fprintf(f,
-		"%s\n"
-		"[vhost:named]\n"
-		"ipv4-network = 192.168.101.0\n"
-		"ipv4-netmask = 255.255.255.0\n"
-		"%s\n",
-		default_opts, named_opts);
+	fprintf(f, "%s\n", default_opts);
+	/* without @named_opts, a drop-in adds the named vhost */
+	if (named_opts != NULL)
+		fprintf(f,
+			"[vhost:named]\n"
+			"ipv4-network = 192.168.101.0\n"
+			"ipv4-netmask = 255.255.255.0\n"
+			"%s\n",
+			named_opts);
 	fclose(f);
 }
 
@@ -1008,6 +1017,186 @@ static void check_config_version(void *pool, const char *path,
 	config_header = "";
 }
 
+/* -----------------------------------------------------------------------
+ * Drop-ins (REQ-CONFIG-INIT-005, REQ-CONFIG-INIT-006): the files of
+ * <configuration file>.d/ are parsed after it with config-version = 2.
+ * ----------------------------------------------------------------------- */
+#define NAMED_DROPIN                     \
+	"[vhost:named]\n"                \
+	"ipv4-network = 192.168.101.0\n" \
+	"ipv4-netmask = 255.255.255.0\n"
+#define FATAL_LINE "route = not-a-route\n"
+
+static void remove_dropins(void *pool, const char *path)
+{
+	char *cmd =
+		talloc_asprintf(pool, "rm -rf '%s.d' '%s.target'", path, path);
+
+	if (cmd == NULL || system(cmd) != 0) {
+		fprintf(stderr, "FAIL: cannot remove %s.d\n", path);
+		exit(1);
+	}
+}
+
+/* starts an empty drop-in directory for the configuration at @path */
+static void new_dropins(void *pool, const char *path)
+{
+	remove_dropins(pool, path);
+	if (mkdir(talloc_asprintf(pool, "%s.d", path), 0700) != 0) {
+		fprintf(stderr, "FAIL: cannot create %s.d\n", path);
+		exit(1);
+	}
+}
+
+static void write_file(const char *file, const char *content)
+{
+	FILE *f = fopen(file, "w");
+
+	if (f == NULL || fputs(content, f) < 0 || fclose(f) != 0) {
+		fprintf(stderr, "FAIL: cannot write %s\n", file);
+		exit(1);
+	}
+}
+
+static void add_dropin(void *pool, const char *path, const char *name,
+		       const char *content)
+{
+	write_file(talloc_asprintf(pool, "%s.d/%s", path, name), content);
+}
+
+static void check_dropin_keepalive(const char *label, vhost_cfg_st *defvhost,
+				   vhost_cfg_st *named, unsigned int want)
+{
+	CHECK_EQ_U(label, defvhost->config->keepalive, want);
+	CHECK_EQ_U(label, named->config->keepalive, want);
+}
+
+static void check_dropin_order(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	check_dropin_keepalive("keepalive of the last drop-in", defvhost, named,
+			       30);
+}
+
+static void check_dropin_link(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	check_dropin_keepalive("keepalive of a linked drop-in", defvhost, named,
+			       40);
+}
+
+static void check_dropin_skipped(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	check_dropin_keepalive("keepalive with skipped entries", defvhost,
+			       named, 50);
+}
+
+static void check_dropins_unread(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	check_dropin_keepalive("keepalive without config-version 2", defvhost,
+			       named, 11111);
+}
+
+static void check_dropin_route(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	vhost_cfg_st *v[] = { defvhost, named };
+	unsigned int i;
+
+	for (i = 0; i < 2; i++)
+		check_list("route of a drop-in", v[i]->config->network->routes,
+			   v[i]->config->network->n_routes,
+			   "198.51.100.2/255.255.255.255");
+}
+
+static void check_dropin_fails(void *pool, const char *path, const char *srcdir,
+			       const char *named_opts, const char *name,
+			       const char *content, const char *expect)
+{
+	new_dropins(pool, path);
+	add_dropin(pool, path, name, content);
+	check_parse_fails(pool, path, srcdir, "", named_opts,
+			  talloc_asprintf(pool, "drop-in %s", name), name,
+			  expect);
+}
+
+static void check_dropins(void *pool, const char *path, const char *srcdir)
+{
+	const char *leftovers[] = { "x.conf~", "x.conf.bak", ".x.conf.swp",
+				    "x.conf.rpmnew", "x.conf.dpkg-dist" };
+	const char *target = talloc_asprintf(pool, "%s.target", path);
+	unsigned int i;
+
+	config_header = "config-version = 2\n";
+
+	/* (a), (b): in name order, whatever the order of creation; the
+	 * named vhost is added by a drop-in */
+	new_dropins(pool, path);
+	add_dropin(pool, path, "60-b.conf", "keepalive = 30\n");
+	add_dropin(pool, path, "50-a.conf", "keepalive = 20\n");
+	add_dropin(pool, path, "90-named.conf", NAMED_DROPIN);
+	check_options(pool, path, srcdir, "", NULL, check_dropin_order);
+
+	/* (c) */
+	new_dropins(pool, path);
+	add_dropin(pool, path, "50-routes.conf",
+		   "route =\nroute = 198.51.100.2/32\n");
+	add_dropin(pool, path, "90-named.conf", NAMED_DROPIN);
+	check_options(pool, path, srcdir, "route = 198.51.100.1/32\n", NULL,
+		      check_dropin_route);
+
+	/* (d) */
+	new_dropins(pool, path);
+	write_file(target, "keepalive = 40\n");
+	if (symlink(target, talloc_asprintf(pool, "%s.d/50-link.conf", path)) !=
+	    0) {
+		fprintf(stderr, "FAIL: cannot create a symbolic link: %s\n",
+			strerror(errno));
+		exit(1);
+	}
+	add_dropin(pool, path, "90-named.conf", NAMED_DROPIN);
+	check_options(pool, path, srcdir, "", NULL, check_dropin_link);
+
+	/* (e) */
+	new_dropins(pool, path);
+	for (i = 0; i < sizeof(leftovers) / sizeof(leftovers[0]); i++)
+		add_dropin(pool, path, leftovers[i], FATAL_LINE);
+	if (mkdir(talloc_asprintf(pool, "%s.d/y.conf", path), 0700) != 0 ||
+	    mkfifo(talloc_asprintf(pool, "%s.d/f.conf", path), 0600) != 0 ||
+	    symlink(talloc_asprintf(pool, "%s.missing", path),
+		    talloc_asprintf(pool, "%s.d/z.conf", path)) != 0) {
+		fprintf(stderr, "FAIL: cannot create the skipped entries\n");
+		exit(1);
+	}
+	add_dropin(pool, path, "50-ok.conf", "keepalive = 50\n");
+	add_dropin(pool, path, "90-named.conf", NAMED_DROPIN);
+	check_options(pool, path, srcdir, "", NULL, check_dropin_skipped);
+
+	/* (f) */
+	check_dropin_fails(pool, path, srcdir, NULL, "50-bad.conf",
+			   "this is not an option\n", "config file error");
+	check_dropin_fails(pool, path, srcdir, NULL, "50-bad.conf",
+			   "restrict-user-to-ports = \"bogus(1)\"\n",
+			   "config file error");
+
+	/* REQ-CONFIG-INIT-006: no option outside a section after a vhost */
+	check_dropin_fails(pool, path, srcdir, "", "50-global.conf",
+			   "dns = 192.0.2.9\n", "'dns'");
+	new_dropins(pool, path);
+	add_dropin(pool, path, "10-named.conf", NAMED_DROPIN);
+	add_dropin(pool, path, "20-global.conf", "dns = 192.0.2.9\n");
+	check_parse_fails(pool, path, srcdir, "", NULL,
+			  "drop-in after a drop-in with a vhost",
+			  "20-global.conf", "'dns'");
+	check_dropin_fails(pool, path, srcdir, NULL, "50-version.conf",
+			   "config-version = 2\n", "'config-version'");
+
+	/* (g) */
+	config_header = "";
+	new_dropins(pool, path);
+	add_dropin(pool, path, "50-bad.conf", FATAL_LINE);
+	check_options(pool, path, srcdir, "", "", check_dropins_unread);
+
+	remove_dropins(pool, path);
+}
+
 /* The cases of REQ-CONFIG-CFG-014, with config-version = 2 */
 static void check_list_reset(void *pool, const char *path, const char *srcdir)
 {
@@ -1378,6 +1567,11 @@ int main(void)
 	 * ---------------------------------------------------------------- */
 	check_list_reset(pool, tmpfile, srcdir);
 	check_config_version(pool, tmpfile, srcdir);
+
+	/* ----------------------------------------------------------------
+	 * Phase 9: drop-ins (REQ-CONFIG-INIT-005, REQ-CONFIG-INIT-006).
+	 * ---------------------------------------------------------------- */
+	check_dropins(pool, tmpfile, srcdir);
 
 	unlink(tmpfile);
 	talloc_free(pool);
