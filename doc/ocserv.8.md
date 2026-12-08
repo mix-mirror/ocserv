@@ -314,6 +314,11 @@ AES).
                --load-certificate user-cert.pem \
                --outfile user.p12 --outder
 
+When a client certificate includes an Extended Key Usage (EKU) extension,
+`ocserv` requires either `id-kp-clientAuth` (`1.3.6.1.5.5.7.3.2`, `tls_www_client`)
+or `anyExtendedKeyUsage` (`2.5.29.37.0`). Client certificates without an EKU
+extension are also accepted.
+
 ### Revoking a client certificate
 
 To revoke the previous client certificate, i.e., preventing the user from

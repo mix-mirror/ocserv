@@ -337,9 +337,18 @@ static int verify_certificate_cb(gnutls_session_t session)
 	}
 
 	/* This verification function uses the trusted CAs in the credentials
-	 * structure. So you must have installed one or more CA certificates.
+	 * structure and enforces RFC 5280 id-kp-clientAuth EKU when present.
 	 */
-	ret = gnutls_certificate_verify_peers2(session, &status);
+	{
+		gnutls_typed_vdata_st vdata = {
+			.type = GNUTLS_DT_KEY_PURPOSE_OID,
+			.data = (unsigned char *)GNUTLS_KP_TLS_WWW_CLIENT,
+			.size = 0,
+		};
+
+		ret = gnutls_certificate_verify_peers(session, &vdata, 1,
+						      &status);
+	}
 	if (ret == GNUTLS_E_NO_CERTIFICATE_FOUND) {
 		goto no_cert;
 	}

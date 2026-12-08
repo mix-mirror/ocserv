@@ -355,6 +355,25 @@ the handshake before `verify_certificate_cb()` runs at all, so that branch
 isn't reachable via the standard connection path.
 **Links:** REQ-AUTH-INIT-005, REQ-WORKER-AUTH-007
 
+### REQ-WORKER-AUTH-009 — Client certificate verification enforces RFC 5280 clientAuth EKU when present
+
+**Requirement:** `verify_certificate_cb()` MUST verify peer certificates with
+`gnutls_certificate_verify_peers()` and `GNUTLS_DT_KEY_PURPOSE_OID` set to
+`GNUTLS_KP_TLS_WWW_CLIENT` (`1.3.6.1.5.5.7.3.2`) per RFC 5280 §4.2.1.12.
+When an Extended Key Usage (EKU) extension is present, the certificate MUST
+carry `id-kp-clientAuth` (`1.3.6.1.5.5.7.3.2`) or `anyExtendedKeyUsage`
+(`2.5.29.37.0`); certificates with no EKU extension MUST be accepted, and
+certificates whose EKU omits both OIDs (such as `id-kp-serverAuth`-only)
+MUST be rejected with `GNUTLS_E_CERTIFICATE_ERROR`.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/tlslib.c (`verify_certificate_cb`)
+**Acceptance:** [SEC] positive and negative, `tests/test-pass-cert` —
+connect with `openconnect` using four CA-signed certificates for user `test`:
+`id-kp-clientAuth` (accepted), `anyExtendedKeyUsage` (accepted), absent EKU
+(accepted), and `id-kp-serverAuth`-only (rejected).
+**Links:** REQ-WORKER-AUTH-008
+
 ---
 
 ## SEC
