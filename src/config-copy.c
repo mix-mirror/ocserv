@@ -103,9 +103,10 @@ static size_t *field_count(const ProtobufCMessage *msg,
 }
 
 /* Sets the lists of @msg, at any depth, to those of @from: all of them when
- * @from is NULL, which leaves them empty, else only the ones @msg left empty.
- * The arrays are shared with @from, so @msg must be deep-copied before @from
- * is freed. */
+ * @from is NULL, which leaves them empty, else only the ones @msg never set.
+ * A list cleared by an empty value has an array of no values, and is kept
+ * (REQ-CONFIG-CFG-014). The arrays are shared with @from, so @msg must be
+ * deep-copied before @from is freed. */
 static void set_lists(ProtobufCMessage *msg, const ProtobufCMessage *from)
 {
 	const ProtobufCMessageDescriptor *desc = msg->descriptor;
@@ -126,7 +127,8 @@ static void set_lists(ProtobufCMessage *msg, const ProtobufCMessage *from)
 			if (from == NULL) {
 				*field_count(msg, f) = 0;
 				*field_ptr(msg, f) = NULL;
-			} else if (*field_count(msg, f) == 0) {
+			} else if (*field_count(msg, f) == 0 &&
+				   *field_ptr(msg, f) == NULL) {
 				*field_count(msg, f) = *field_count(from, f);
 				*field_ptr(msg, f) = *field_ptr(from, f);
 			}

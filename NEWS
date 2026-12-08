@@ -1,6 +1,13 @@
 * Version 1.6.2 (unreleased)
 - LZS compression no longer clears a 128KiB table for every packet, which
   took longer than compressing a small packet. Its output is unchanged.
+- Added the config-version option, which must be the first option of the
+  configuration file. With config-version = 2, an empty value of an option
+  that can be given multiple times (e.g., 'route =' or 'route = ""') clears
+  the values given before it, in the top-level configuration and in a
+  virtual host, where it also stops the option from being inherited.
+  Configuration files without it are read as before. The sample
+  configuration sets config-version = 2.
 
 
 * Version 1.6.1 (released 2026-12-05)

@@ -169,9 +169,13 @@ int snapshot_restore_entry(struct snapshot_t *snap, int fd, const char *name)
  * phase == 0: named vhost has no extra fields (pure inheritance test)
  * phase == 1: named vhost overrides keepalive
  * ----------------------------------------------------------------------- */
+/* the first lines of the configuration, such as its config-version */
+static const char *config_header = "";
+
 static void write_default_vhost(FILE *f, const char *srcdir)
 {
 	/* Default vhost — sets all fields under test */
+	fprintf(f, "%s", config_header);
 	fprintf(f,
 		"auth = \"plain[%s/data/test1.passwd]\"\n"
 		"tcp-port = 4443\n"
@@ -316,6 +320,9 @@ static void write_options_config(const char *path, const char *srcdir,
 
 typedef void (*options_check_fn)(vhost_cfg_st *defvhost, vhost_cfg_st *named);
 
+/* the vhosts being checked, for checks of a vhost other than these two */
+static struct list_head *checked_vconfig;
+
 static void check_vhosts(struct list_head *vconfig, int reloaded,
 			 options_check_fn check)
 {
@@ -327,6 +334,7 @@ static void check_vhosts(struct list_head *vconfig, int reloaded,
 			reloaded);
 		exit(1);
 	}
+	checked_vconfig = vconfig;
 	check(defvhost, named);
 }
 
@@ -377,12 +385,13 @@ static void check_options_reload(void *pool, const char *path,
 	clear_old_configs(&vconfig);
 }
 
-/* Parsing a configuration whose named vhost sets @option must fail, with an
- * error naming the option and the vhost. parse_cfg_file() exits on a
- * configuration error, so it runs in a child. */
-static void check_options_fail(void *pool, const char *path, const char *srcdir,
-			       const char *default_opts, const char *named_opts,
-			       const char *option)
+/* Parsing the configuration must fail, with an error containing @expect1 and
+ * @expect2. parse_cfg_file() exits on a configuration error, so it runs in a
+ * child. */
+static void check_parse_fails(void *pool, const char *path, const char *srcdir,
+			      const char *default_opts, const char *named_opts,
+			      const char *label, const char *expect1,
+			      const char *expect2)
 {
 	char *errpath = talloc_asprintf(pool, "%s.err", path);
 	char err[4096];
@@ -423,17 +432,29 @@ static void check_options_fail(void *pool, const char *path, const char *srcdir,
 
 	if (!WIFEXITED(status) || WEXITSTATUS(status) != EXIT_FAILURE) {
 		fprintf(stderr,
-			"FAIL %s without auth: expected exit status %d, got 0x%x\n%s",
-			option, EXIT_FAILURE, (unsigned)status, err);
+			"FAIL %s: expected exit status %d, got 0x%x\n%s", label,
+			EXIT_FAILURE, (unsigned)status, err);
 		exit(1);
 	}
-	if (strstr(err, "vhost:named") == NULL ||
-	    strstr(err, talloc_asprintf(pool, "'%s'", option)) == NULL) {
+	if (strstr(err, expect1) == NULL || strstr(err, expect2) == NULL) {
 		fprintf(stderr,
-			"FAIL %s without auth: expected an error naming '%s' and vhost:named, got:\n%s",
-			option, option, err);
+			"FAIL %s: expected an error containing \"%s\" and \"%s\", got:\n%s",
+			label, expect1, expect2, err);
 		exit(1);
 	}
+}
+
+/* Parsing a configuration whose named vhost sets @option must fail, with an
+ * error naming the option and the vhost. */
+static void check_options_fail(void *pool, const char *path, const char *srcdir,
+			       const char *default_opts, const char *named_opts,
+			       const char *option)
+{
+	const char *quoted = talloc_asprintf(pool, "'%s'", option);
+
+	check_parse_fails(pool, path, srcdir, default_opts, named_opts,
+			  talloc_asprintf(pool, "%s in vhost:named", quoted),
+			  quoted, "vhost:named");
 }
 
 static void check_list(const char *label, char **list, size_t size,
@@ -818,6 +839,269 @@ static void check_groups_auto_selected(vhost_cfg_st *defvhost,
 	check_group("named auto groups", named->config, 1, "auto2", NULL);
 }
 
+/* -----------------------------------------------------------------------
+ * List reset (REQ-CONFIG-CFG-014): an empty value clears an option that
+ * may be given multiple times.
+ * ----------------------------------------------------------------------- */
+#ifdef HAVE_GSSAPI
+#define CLEAR_KKDCP "kkdcp =\n"
+
+static void check_no_kkdcp(const ReloadableConfig *d, const ReloadableConfig *c)
+{
+	check_kkdcp("default kkdcp", d, "/KdcProxy");
+	CHECK_EQ_U("cleared kkdcp", c->n_kkdcp, 0);
+}
+#else
+#define DEFAULT_KKDCP ""
+#define CLEAR_KKDCP ""
+
+static void check_no_kkdcp(const ReloadableConfig *d, const ReloadableConfig *c)
+{
+}
+#endif /* HAVE_GSSAPI */
+
+/* the values given after the empty one replace the ones before it */
+static void check_reset_in_default(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	vhost_cfg_st *v[] = { defvhost, named };
+	unsigned int i;
+
+	for (i = 0; i < 2; i++) {
+		ReloadableConfig *c = v[i]->config;
+
+		check_list("route after reset", c->network->routes,
+			   c->network->n_routes,
+			   "198.51.100.2/255.255.255.255");
+		check_list("dns after reset", c->network->dns,
+			   c->network->n_dns, "192.0.2.2");
+	}
+}
+
+static void check_static_reset_in_default(vhost_cfg_st *defvhost,
+					  vhost_cfg_st *named)
+{
+	check_certs("default certs after reset", defvhost,
+		    "/server-cert-secp521r1.pem", "/server-key-secp521r1.pem");
+	check_certs("named certs after reset", named,
+		    "/server-cert-secp521r1.pem", "/server-key-secp521r1.pem");
+	check_plain_auth("default auth after reset", defvhost, 1,
+			 "/test-group.passwd");
+	check_plain_auth("named auth after reset", named, 1,
+			 "/test-group.passwd");
+}
+
+static void check_enable_auth_reset(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	check_plain_auth("default auth, enable-auth cleared", defvhost, 1,
+			 "/test1.passwd");
+	check_plain_auth("named auth, enable-auth cleared", named, 1,
+			 "/test1.passwd");
+}
+
+/* a named vhost that clears every list option has none of the default's */
+static void check_cleared_in_named(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	ReloadableConfig *c = named->config;
+
+	check_default_lists(defvhost);
+	check_groups_default(defvhost->config);
+	check_port("default restrict-user-to-ports", defvhost->config, 443);
+
+	CHECK_EQ_U("cleared dns", c->network->n_dns, 0);
+	CHECK_EQ_U("cleared nbns", c->network->n_nbns, 0);
+	CHECK_EQ_U("cleared route", c->network->n_routes, 0);
+	CHECK_EQ_U("cleared no-route", c->network->n_no_routes, 0);
+	CHECK_EQ_U("cleared split-dns", c->n_split_dns, 0);
+	CHECK_EQ_U("cleared custom-header", c->n_custom_header, 0);
+	CHECK_EQ_U("cleared included-http-headers", c->n_included_http_headers,
+		   0);
+	CHECK_EQ_U("cleared select-group", c->n_select_groups, 0);
+	CHECK_EQ_U("cleared restrict-user-to-ports", c->n_fw_ports, 0);
+	check_no_kkdcp(defvhost->config, c);
+}
+
+/* clearing in a later section of the same vhost clears what an earlier
+ * section gave, and does not affect another vhost */
+static void check_cleared_across_sections(vhost_cfg_st *defvhost,
+					  vhost_cfg_st *named)
+{
+	vhost_cfg_st *other = find_vhost(checked_vconfig, "other");
+
+	if (other == NULL || other->name == NULL) {
+		fprintf(stderr, "FAIL: vhost 'other' not found\n");
+		exit(1);
+	}
+	check_default_lists(defvhost);
+	check_default_lists(other);
+	CHECK_EQ_U("route cleared in a later section",
+		   named->config->network->n_routes, 0);
+}
+
+/* an empty value of an option that takes a single value stays ignored */
+static void check_scalars_kept(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	CHECK_EQ_U("keepalive after empty value", defvhost->config->keepalive,
+		   10);
+	CHECK_STR("banner after empty value", defvhost->config->banner,
+		  "kept-banner");
+	CHECK_EQ_U("named keepalive after empty value",
+		   named->config->keepalive, 10);
+}
+
+/* without config-version = 2, empty values keep the handling of 1.6.1 */
+static void check_empty_kept_v1(vhost_cfg_st *defvhost, vhost_cfg_st *named)
+{
+	vhost_cfg_st *v[] = { defvhost, named };
+	unsigned int i;
+
+	for (i = 0; i < 2; i++) {
+		ReloadableConfig *c = v[i]->config;
+
+		check_list("route after empty value", c->network->routes,
+			   c->network->n_routes,
+			   "198.51.100.1/255.255.255.255");
+		check_port("restrict-user-to-ports after empty value", c, 443);
+		CHECK_EQ_U("dns values", c->network->n_dns, 2);
+		CHECK_STR("dns", c->network->dns[0], "192.0.2.1");
+		CHECK_STR("dns empty value", c->network->dns[1], "");
+	}
+}
+
+static void check_v1_compatibility(void *pool, const char *path,
+				   const char *srcdir, const char *header)
+{
+	config_header = header;
+
+	check_options(pool, path, srcdir,
+		      "route = 198.51.100.1/32\n"
+		      "route = \"\"\n"
+		      "restrict-user-to-ports = \"tcp(443)\"\n"
+		      "restrict-user-to-ports = \"\"\n"
+		      "dns = 192.0.2.1\n"
+		      "dns =\n",
+		      "route = \"\"\n"
+		      "restrict-user-to-ports = \"\"\n",
+		      check_empty_kept_v1);
+	check_parse_fails(pool, path, srcdir, "route =\n", "",
+			  "route = without config-version 2",
+			  "missing a /prefix", "route");
+	config_header = "";
+}
+
+static void check_config_version(void *pool, const char *path,
+				 const char *srcdir)
+{
+	check_v1_compatibility(pool, path, srcdir, "");
+	check_v1_compatibility(pool, path, srcdir, "config-version = 1\n");
+
+	config_header = "config-version = 3\n";
+	check_parse_fails(pool, path, srcdir, "", "", "config-version = 3",
+			  "'config-version'", "3");
+	config_header = "";
+	check_parse_fails(pool, path, srcdir, "config-version = 2\n", "",
+			  "config-version after another option",
+			  "'config-version'", "first option");
+	config_header = "config-version = 2\n";
+	check_parse_fails(pool, path, srcdir, "", "config-version = 2\n",
+			  "config-version in a vhost section",
+			  "'config-version'", "virtual host");
+	config_header = "";
+}
+
+/* The cases of REQ-CONFIG-CFG-014, with config-version = 2 */
+static void check_list_reset(void *pool, const char *path, const char *srcdir)
+{
+	const char *auth_defaults =
+		talloc_asprintf(pool,
+				"enable-auth = \"certificate\"\n"
+				"ca-cert = %s/certs/ca.pem\n"
+				"cert-user-oid = 0.9.2342.19200300.100.1.1\n"
+				"enable-auth =\n",
+				srcdir);
+
+	config_header = "config-version = 2\n";
+
+	/* (a) in the default vhost, with both spellings of an empty value */
+	check_options(pool, path, srcdir,
+		      "route = 198.51.100.1/32\n"
+		      "route =\n"
+		      "route = 198.51.100.2/32\n"
+		      "dns = 192.0.2.1\n"
+		      "dns = \"\"\n"
+		      "dns = 192.0.2.2\n",
+		      "", check_reset_in_default);
+	check_options(pool, path, srcdir,
+		      "route = 198.51.100.1/32\n"
+		      "route = \"\"\n"
+		      "route = 198.51.100.2/32\n"
+		      "dns = 192.0.2.1\n"
+		      "dns =\n"
+		      "dns = 192.0.2.2\n",
+		      "", check_reset_in_default);
+	check_options(
+		pool, path, srcdir,
+		talloc_asprintf(
+			pool,
+			"server-cert =\n"
+			"server-key = \"\"\n"
+			"server-cert = %s/certs/server-cert-secp521r1.pem\n"
+			"server-key = %s/certs/server-key-secp521r1.pem\n"
+			"auth =\n"
+			"auth = \"plain[%s/data/test-group.passwd]\"\n",
+			srcdir, srcdir, srcdir),
+		"", check_static_reset_in_default);
+	check_options(pool, path, srcdir, auth_defaults, "",
+		      check_enable_auth_reset);
+
+	/* (b) in a named vhost, the cleared options are not inherited */
+	check_options(pool, path, srcdir,
+		      talloc_asprintf(pool,
+				      DEFAULT_LISTS
+				      "select-group = group1[Label One]\n"
+				      "select-group = group2\n"
+				      "restrict-user-to-ports = \"tcp(443)\"\n"
+				      "%s",
+				      DEFAULT_KKDCP),
+		      talloc_asprintf(pool,
+				      "ipv6-dns =\n"
+				      "nbns = \"\"\n"
+				      "route =\n"
+				      "no-route = \"\"\n"
+				      "split-dns =\n"
+				      "custom-header = \"\"\n"
+				      "included-http-headers =\n"
+				      "select-group = \"\"\n"
+				      "restrict-user-to-ports =\n"
+				      "%s",
+				      CLEAR_KKDCP),
+		      check_cleared_in_named);
+
+	/* (c), (f) */
+	check_options(pool, path, srcdir, DEFAULT_LISTS,
+		      "route = 198.51.100.5/32\n"
+		      "[vhost:other]\n"
+		      "ipv4-network = 192.168.102.0\n"
+		      "ipv4-netmask = 255.255.255.0\n"
+		      "[vhost:named]\n"
+		      "route =\n",
+		      check_cleared_across_sections);
+
+	/* (d) a vhost cleared of its authentication or certificates is
+	 * misconfigured */
+	check_options_fail(pool, path, srcdir, "", "auth =\n", "auth");
+	check_options_fail(pool, path, srcdir, "",
+			   "server-cert =\nserver-key =\n", "server-cert");
+
+	/* (e) */
+	check_options(pool, path, srcdir,
+		      "keepalive = 10\n"
+		      "keepalive = \"\"\n"
+		      "banner = kept-banner\n"
+		      "banner = \"\"\n",
+		      "", check_scalars_kept);
+	config_header = "";
+}
+
 int main(void)
 {
 	void *pool;
@@ -1086,6 +1370,14 @@ int main(void)
 
 	check_auth_group(pool, tmpfile, srcdir);
 	check_kkdcp_inheritance(pool, tmpfile, srcdir);
+
+	/* ----------------------------------------------------------------
+	 * Phase 8: with config-version = 2, an empty value clears an option
+	 * that may be given multiple times (REQ-CONFIG-CFG-014); without it,
+	 * empty values keep their old handling (REQ-CONFIG-INIT-004).
+	 * ---------------------------------------------------------------- */
+	check_list_reset(pool, tmpfile, srcdir);
+	check_config_version(pool, tmpfile, srcdir);
 
 	unlink(tmpfile);
 	talloc_free(pool);
