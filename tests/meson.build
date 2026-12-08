@@ -154,6 +154,15 @@ foreach s : always_scripts
   )
 endforeach
 
+if python3.found()
+  test('test-log-sensitive', python3,
+    args:    [files('test-log-sensitive.py')],
+    env:     test_env,
+    timeout: 60,
+    workdir: test_workdir,
+  )
+endif
+
 # --------------------------------------------------------------------------
 # Doc build regression tests – only meaningful when ronn(-ng) generates the
 # manpage (see doc/meson.build)

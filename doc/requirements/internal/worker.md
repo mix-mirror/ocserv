@@ -473,6 +473,21 @@ score now exceeds `max_ban_score`, else `AUTH__REP__OK`)
     that single IP only.
 **Links:** REQ-IPC-080, REQ-MAIN-SEC-002, REQ-MAIN-SEC-005
 
+### REQ-WORKER-SEC-005 — POST bodies and Authorization values are logged only at `LOG_SENSITIVE`
+
+**Requirement:** `post_auth_handler()` in `src/worker-auth.c` MUST log HTTP
+`POST` request bodies (`POST body: ...`) and invalid `Authorization` header
+values (`Invalid authorization data: ...`) only at `LOG_SENSITIVE` (log level
+8), never at `LOG_HTTP_DEBUG` (level 4) or lower.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/worker-auth.c (`post_auth_handler`)
+**Acceptance:** [SEC] negative and positive, `tests/test-log-sensitive.py` —
+send `POST /auth` carrying a password marker at log levels 3, 4, 7, and 8;
+confirm the password marker appears 0 times at levels 3, 4, and 7, and
+appears in the server log at level 8 (`LOG_SENSITIVE`).
+**Links:** —
+
 ---
 
 ## NET
