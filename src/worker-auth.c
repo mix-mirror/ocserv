@@ -1907,7 +1907,7 @@ int post_auth_handler(worker_st *ws, unsigned int http_ver)
 	unsigned int pcounter = 0;
 
 	if (req->body_length > 0) {
-		oclog(ws, LOG_HTTP_DEBUG, "POST body: '%.*s'",
+		oclog(ws, LOG_SENSITIVE, "POST body: '%.*s'",
 		      (int)req->body_length, req->body);
 	}
 
@@ -2012,7 +2012,7 @@ int post_auth_handler(worker_st *ws, unsigned int http_ver)
 				ireq.user_name = req->authorization +
 						 sizeof(HTTP_AUTH_OIDC_PREFIX);
 			} else {
-				oclog(ws, LOG_HTTP_DEBUG,
+				oclog(ws, LOG_SENSITIVE,
 				      "Invalid authorization data: %.*s",
 				      req->authorization_size,
 				      req->authorization);
@@ -2030,7 +2030,7 @@ int post_auth_handler(worker_st *ws, unsigned int http_ver)
 				ireq.user_name = req->authorization + 10;
 				ireq.auth_type |= AUTH_TYPE_GSSAPI;
 			} else {
-				oclog(ws, LOG_HTTP_DEBUG,
+				oclog(ws, LOG_SENSITIVE,
 				      "Invalid authorization data: %.*s",
 				      req->authorization_size,
 				      req->authorization);
@@ -2155,7 +2155,7 @@ int post_auth_handler(worker_st *ws, unsigned int http_ver)
 			if (req->authorization == NULL ||
 			    req->authorization_size <= 10) {
 				if (req->authorization != NULL)
-					oclog(ws, LOG_HTTP_DEBUG,
+					oclog(ws, LOG_SENSITIVE,
 					      "Invalid authorization data: %.*s",
 					      req->authorization_size,
 					      req->authorization);
