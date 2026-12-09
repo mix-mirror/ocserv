@@ -555,7 +555,8 @@ unjustified second implementation is grounds for blocking the MR.
 **Requirement:** In added or modified C code under `src/` and `tests/`, an
 operand built with a different binary or ternary operator than the one applied
 to it MUST be parenthesized, so evaluation order is readable without recalling
-C's precedence rules: `(sec > (INT_MAX / 1000)) ? INT_MAX : (sec * 1000)`.
+C's precedence rules:
+`return (sec > (INT_MAX / 1000)) ? INT_MAX : (sec * 1000);`.
 Exempt: chains of the same operator or of only `+`/`-`; comparisons and `!` as
 operands of `&&`/`||` (but `&&` and `||` are not mixed unparenthesized); and
 the right-hand side of an assignment as a whole. Untouched code MUST NOT be
@@ -568,7 +569,58 @@ subtrees (`src/ccan/`, `src/inih/`, `src/llhttp/`, `src/pcl/`, `src/protobuf/`,
 **Acceptance:** code-review — an added or modified expression violating the
 rule, or a hunk only adding such parentheses to untouched code, is a review
 finding.
-**Links:** REQ-GEN-STYLE-001
+**Links:** REQ-GEN-STYLE-001, REQ-GEN-STYLE-007
+
+---
+
+### REQ-GEN-STYLE-007 — Conditions MUST be tested in control statements, not computed into values
+
+**Requirement:** For readability, each decision in the code MUST be visible
+as a statement, so that a reader sees every condition and the value it
+selects separately, instead of evaluating a compound expression mentally.
+The compiler generates equivalent code for both forms. In added or modified C
+code under `src/` and `tests/`:
+
+  (a) The value of an assignment, an initializer, a `return` statement or a
+      function or macro argument MUST NOT contain a comparison operator
+      (`==`, `!=`, `<`, `<=`, `>`, `>=`), a logical operator (`&&`, `||`),
+      or a conditional operator (`?:`), except as permitted by (b). A value
+      that depends on a condition MUST be set or returned in the branches
+      of an `if`/`else` statement. For example, `return x == 0;` and
+      `bool clear = reset && empty;` MUST be written as `if` statements.
+  (b) The value of a `return` statement MAY be a single conditional
+      operator, `return c ? x : y;`, where the condition `c` is one
+      comparison, or one operand optionally negated with `!`, and `x` and
+      `y` contain no operator listed in (a). For example,
+      `return (len == 0) ? (x) : (y);` is permitted, and
+      `return (a || b && c) ? 3 : 2;` is not.
+  (c) The logical negation operator `!` on its own is permitted in any
+      value: `bool disabled = !enabled;` and `foo(!x);` comply.
+  (d) A version or capability test (e.g. `version >= 2`) MUST be made once,
+      in an `if` statement that sets a boolean named after the behavior the
+      version enables (e.g. `empty_value_clears`). Code that depends on that
+      behavior MUST test or pass the boolean, not repeat the comparison.
+
+The controlling expressions of `if`, `while`, `do`/`while`, `for` and
+`switch` are not values in the sense of (a) and are not restricted by this
+requirement; neither are the arguments of assertion and test-check macros
+(e.g. `assert()`). Untouched code MUST NOT be rewritten solely for this rule.
+This requirement does not apply to vendored subtrees (`src/ccan/`,
+`src/inih/`, `src/llhttp/`, `src/pcl/`, `src/protobuf/`, `src/gnulib/`) or
+generated `*.pb-c.*` files.
+**Strength:** MUST / MUST NOT
+**Status:** DERIVED
+**Source:** maintainer request 2026-12-09
+**Acceptance:** code-review — each of the following in an added or modified
+line is a review finding: (1) a comparison, `&&` or `||` operator in an
+assignment, initializer, `return` value or call argument, outside the
+condition permitted by (b); (2) a `?:` operator outside a `return` statement,
+or nested in, or combined with, another operator listed in (a); (3) a version
+comparison passed as an argument or repeated where a boolean set per (d)
+exists; (4) a hunk that only rewrites untouched code to satisfy this rule.
+`bool disabled = !enabled;`, `foo(!x);` and
+`return (len == 0) ? (x) : (y);` MUST NOT be reported.
+**Links:** REQ-GEN-STYLE-001, REQ-GEN-STYLE-006
 
 ---
 
