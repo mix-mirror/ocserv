@@ -98,8 +98,8 @@ DNS maximum) characters MUST be stored by `vhost_add()` and matched by
 `find_vhost()` in full. `cfg_ini_handler()` MUST reject, as a fatal
 configuration error (handler returns 0, which under
 `INI_STOP_ON_FIRST_ERROR` aborts `ini_parse()`; `parse_cfg_file()`, which
-`reload_cfg_file()` also calls, then prints `config file error in line N`
-via `CONFIG_ERROR` and exits with `EXIT_FAILURE`), any
+`reload_cfg_file()` also calls, then prints `config file error in FILE
+line N` via `parse_one_file()` and exits with `EXIT_FAILURE`), any
 `vhost:` section header that the parser could not represent in full — either
 because it filled `inih`'s section buffer
 (`strlen(section) >= INI_MAX_SECTION - 1`, which means `ini_strncpy0()`
@@ -130,8 +130,8 @@ same string.
 src/vhost.h:32 (`MAX_VHOST_NAME_LEN`),
 src/vhost.h:141-157 (`find_vhost`), src/inih/ini.h:144-155
 (`INI_MAX_SECTION`), src/inih/ini.c:90-98, 112 (`ini_strncpy0`, section
-buffer), src/config.c:1597-1714 (`parse_cfg_file`, `ini_parse()` failure
-→ `CONFIG_ERROR` + `exit(EXIT_FAILURE)`), src/worker-vpn.c:742 (SNI-based
+buffer), src/config.c (`parse_one_file`, `ini_parse()` failure
+→ `exit(EXIT_FAILURE)`), src/worker-vpn.c:742 (SNI-based
 vhost selection)
 **Acceptance:** tests/test-vhost-name-length — positive/negative ; local,
 CI. Driven through `ocserv -t`, so it exercises the real parser rather than
@@ -1008,15 +1008,24 @@ configured file path directly. Instead it MUST resolve the path via
 `snapshot_lookup_filename(config_snapshot, file, ...)` (falling back to
 `OLD_DEFAULT_CFG_FILE`'s snapshot), parse that snapshot file, and then
 rewrite `dh_params_file`, `ocsp_response`, and every `cert[]` entry to their
-snapshot equivalents via `replace_file_with_snapshot()`. The non-worker path
-(main/sec-mod) parses the live file directly and additionally calls
-`snapshot_create()` for the config file itself plus the same
-cert/DH-params/OCSP-response files, so the snapshots the worker later reads
-are root-controlled copies taken at main/sec-mod's privilege level, not
+snapshot equivalents via `replace_file_with_snapshot()`. Main MUST call
+`snapshot_create()` for the configuration file *before* parsing it, and
+MUST parse that snapshot rather than the live file, so that main validates
+exactly the bytes the workers parse even if the file is replaced meanwhile;
+after parsing it calls `snapshot_create()` for the same
+cert/DH-params/OCSP-response files. The snapshots the worker reads are
+therefore root-controlled copies taken at main's privilege level, not
 paths the unprivileged worker resolves itself.
 
-The same applies to drop-ins (REQ-CONFIG-INIT-005). Main and sec-mod MUST
-call `snapshot_create()` for each drop-in they parse, under its path. The
+Only main, which starts the workers, holds the snapshot. Sec-mod MUST
+release the snapshot it inherits from main when it starts, and when it
+parses the configuration (`CFG_FLAG_SECMOD`) it MUST read the live files
+and MUST NOT call `snapshot_create()`, so that it does not keep copies of
+the configuration and certificate files nothing reads.
+
+The same applies to drop-ins (REQ-CONFIG-INIT-005). Main MUST call
+`snapshot_create()` for each drop-in, under its path, before parsing it,
+and parse the snapshot. The
 worker MUST take its drop-ins from the snapshot entries whose path is in
 the drop-in directory and whose name meets the drop-in naming rule of
 REQ-CONFIG-INIT-005, and parse them after the configuration file in the
@@ -1026,10 +1035,13 @@ of drop-ins it no longer parses, so that a worker started after a reload
 parses exactly the drop-ins main parsed.
 **Strength:** MUST
 **Status:** DERIVED
-**Source:** src/config.c (`parse_cfg_file`, `PROC_FS_SUPPORTED` branch;
-`parse_dropins`, `list_snapshot_dropins`); src/common/snapshot.c
+**Source:** src/config.c (`cfg_source`, `resolve_cfg_file`,
+`parse_one_file`, `parse_cfg_file`, `parse_dropins`,
+`list_snapshot_dropins`, `snapshot_tls_files`,
+`replace_tls_files_with_snapshot`); src/common/snapshot.c
 (`snapshot_create`, `snapshot_remove_prefix`, `snapshot_first`,
-`snapshot_next`)
+`snapshot_next`, `snapshot_terminate`); src/main-sec-mod-cmd.c
+(`run_sec_mod`, the sec-mod child)
 **Divergence**: on non-`PROC_FS_SUPPORTED` (BSD) builds, this snapshot
 indirection does not exist — `parse_cfg_file()` has the worker parse
 the live file path directly, same as main/sec-mod, and read the drop-in
@@ -1047,8 +1059,10 @@ directory (e.g. `/proc/<pid>/fd`), not the configured `server-cert`/
 a `pre-login-banner` set in a drop-in MUST reach a client, which shows the
 worker parsed the drop-in's snapshot; after the drop-in is replaced by
 another and the server reloaded, a new client MUST NOT receive the removed
-drop-in's banner.
-**Links:** REQ-CONFIG-INIT-005
+drop-in's banner. Every parse by main in these tests goes through its
+snapshot; a file replaced while main parses it, and that sec-mod holds no
+snapshot, are not tested.
+**Links:** REQ-CONFIG-INIT-005, REQ-CONFIG-SEC-003
 
 ### REQ-CONFIG-SEC-002 — `get_sup_config()` treats `username`/`groupname` as untrusted and cannot be made to read outside `per-user-dir`/`per-group-dir`
 
