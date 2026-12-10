@@ -1085,6 +1085,28 @@ confirming the traversal name is rejected before any `openat()`/`ini_parse`
 on a path outside `config-per-group/`.
 **Links:** REQ-CONFIG-CFG-006
 
+### REQ-CONFIG-SEC-003 — Snapshot file descriptors are close-on-exec, except across the worker's exec
+
+**Requirement:** The descriptors of the config snapshot (REQ-CONFIG-SEC-001)
+MUST be created close-on-exec, so that the programs main and sec-mod
+execute (connect/disconnect/host-update scripts, `ocserv-fw`, route
+commands, PAM helpers) do not inherit copies of the configuration and
+certificate files. Main MUST clear the flag on them only in the forked
+child that executes `ocserv-worker`, which receives them by number in
+`WORKER_STARTUP` (REQ-IPC-041).
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/common/snapshot.c (`snapshot_create`,
+`snapshot_set_inheritable`); src/main.c (`listen_watcher_cb`, the worker
+child before `execv`)
+**Acceptance:** negative, CI (root/full stack) — `tests/test-pass-script`
+via `tests/connect-script`: the connect script MUST hold no snapshot
+descriptor. Positive, local — `tests/test-config-dropins`: a client
+receives the banner of a drop-in, which the worker can only parse from
+the inherited snapshot (the worker closes the snapshot after parsing, so
+it cannot be inspected at connect time).
+**Links:** REQ-CONFIG-SEC-001, REQ-IPC-041
+
 ---
 
 ## ERR

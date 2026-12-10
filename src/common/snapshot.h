@@ -54,6 +54,13 @@ int snapshot_create(struct snapshot_t *snapshot, const char *filename);
 void snapshot_remove_prefix(struct snapshot_t *snapshot, const char *prefix);
 
 /**
+ * snapshot_set_inheritable - clear close-on-exec on the snapshot descriptors
+ * @snapshot: file snapshot collection
+ * @return: 0 on success, -1 on failure
+ */
+int snapshot_set_inheritable(struct snapshot_t *snapshot);
+
+/**
  * snapshot_entry_count - get a count of the entries
  * @snapshot: file snapshot collection
  */
