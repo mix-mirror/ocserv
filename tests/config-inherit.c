@@ -92,8 +92,8 @@ unsigned int plain_auth_group_list_size = 0;
 
 /* -----------------------------------------------------------------------
  * Snapshot stubs: config.c creates/looks up file snapshots on Linux
- * (PROC_FS_SUPPORTED).  For the unit test we don't need real snapshots;
- * snapshot_lookup_filename returning -1 keeps the non-worker code path.
+ * (PROC_FS_SUPPORTED).  For the unit test we don't need real snapshots:
+ * the snapshot of a file is the file itself, which main then parses.
  * ----------------------------------------------------------------------- */
 static int _dummy_snapshot_sentinel;
 
@@ -123,9 +123,10 @@ int snapshot_lookup_filename(struct snapshot_t *snap, const char *name,
 			     char **out)
 {
 	(void)snap;
-	(void)name;
-	(void)out;
-	return -1;
+	*out = talloc_strdup(NULL, name);
+	if (*out == NULL)
+		return -1;
+	return 0;
 }
 size_t snapshot_entry_count(struct snapshot_t *snap)
 {

@@ -45,6 +45,7 @@
 #include "ipc.pb-c.h"
 #include "script-list.h"
 #include "gnulib/cloexec.h"
+#include "common/snapshot.h"
 
 #include "vpn.h"
 #include "main.h"
@@ -55,6 +56,8 @@
 #ifdef HAVE_MALLOC_TRIM
 #include <malloc.h>
 #endif
+
+extern struct snapshot_t *config_snapshot;
 
 static void update_auth_failures(main_server_st *s, uint64_t auth_failures)
 {
@@ -921,6 +924,8 @@ void run_sec_mod(sec_mod_instance_st *sec_mod_instance,
 		close(sfd[1]);
 		set_cloexec_flag(fd[0], 1);
 		set_cloexec_flag(sfd[0], 1);
+		/* the snapshot is main's, for the workers it starts */
+		snapshot_terminate(config_snapshot);
 		clear_unneeded_mem(s->vconfig);
 		sec_mod_server(s->main_pool, s->config_pool, s->vconfig, p,
 			       fd[0], sfd[0], sizeof(s->hmac_key), s->hmac_key,

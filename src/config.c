@@ -1838,24 +1838,88 @@ static void replace_file_with_snapshot(char **file_name)
 	*file_name = snapshot_file_name;
 }
 
-#define CONFIG_ERROR(filename, err)                                            \
-	{                                                                      \
-		if (err > 0)                                                   \
-			fprintf(stderr,                                        \
-				ERRSTR "config file error in line %d\n", err); \
-		else                                                           \
-			fprintf(stderr, ERRSTR "cannot load config file %s\n", \
-				filename);                                     \
+/* Where the configuration file and its drop-ins are read from: on Linux,
+ * main snapshots each file and parses the snapshot, so that the workers
+ * parse the same bytes, and a worker parses the snapshot without opening
+ * the files; sec-mod, and every process elsewhere, reads the files
+ * (REQ-CONFIG-SEC-001) */
+typedef enum cfg_source_t {
+	CFG_FROM_FILES,
+	CFG_FROM_FILES_TO_SNAPSHOT,
+	CFG_FROM_SNAPSHOT
+} cfg_source_t;
+
+static cfg_source_t cfg_source(unsigned int flags)
+{
+#if defined(PROC_FS_SUPPORTED)
+	if (flags & CFG_FLAG_WORKER)
+		return CFG_FROM_SNAPSHOT;
+	/* only main starts workers, sec-mod has no use for a snapshot */
+	if (!(flags & CFG_FLAG_SECMOD))
+		return CFG_FROM_FILES_TO_SNAPSHOT;
+#endif /* PROC_FS_SUPPORTED */
+	return CFG_FROM_FILES;
+}
+
+/* The configuration file: @file, or the old default file if @file is the
+ * default one and cannot be read */
+static const char *resolve_cfg_file(const char *file, cfg_source_t source)
+{
+	char *snapshot_file = NULL;
+
+	if (strcmp(file, DEFAULT_CFG_FILE) != 0)
+		return file;
+
+	if (source == CFG_FROM_SNAPSHOT) {
+		if (snapshot_lookup_filename(config_snapshot, file,
+					     &snapshot_file) == 0) {
+			talloc_free(snapshot_file);
+			return file;
+		}
+	} else if (access(file, R_OK) == 0) {
+		return file;
+	}
+	return OLD_DEFAULT_CFG_FILE;
+}
+
+/* Parses @path, or the snapshot of it, as @source sets; errors name @path */
+static void parse_one_file(struct ini_st *ctx, const char *path,
+			   cfg_source_t source)
+{
+	char *snapshot_file = NULL;
+	const char *to_parse = path;
+	int ret;
+
+	if (source == CFG_FROM_FILES_TO_SNAPSHOT &&
+	    snapshot_create(config_snapshot, path) < 0) {
+		fprintf(stderr, ERRSTR "cannot snapshot config file %s\n",
+			path);
+		exit(EXIT_FAILURE);
 	}
 
-/* Drop-ins (REQ-CONFIG-INIT-005) are read from their directory, and also
- * snapshotted for the workers on Linux, or, in a worker, read from the
- * snapshot (REQ-CONFIG-SEC-001) */
-typedef enum dropin_source_t {
-	DROPINS_FROM_DIR,
-	DROPINS_FROM_DIR_TO_SNAPSHOT,
-	DROPINS_FROM_SNAPSHOT
-} dropin_source_t;
+	if (source != CFG_FROM_FILES) {
+		if (snapshot_lookup_filename(config_snapshot, path,
+					     &snapshot_file) < 0) {
+			fprintf(stderr,
+				ERRSTR "cannot find snapshot for file %s\n",
+				path);
+			exit(EXIT_FAILURE);
+		}
+		to_parse = snapshot_file;
+	}
+
+	ctx->file = path;
+	ret = ini_parse(to_parse, cfg_ini_handler, ctx);
+	if (ret > 0) {
+		fprintf(stderr, ERRSTR "config file error in %s line %d\n",
+			path, ret);
+		exit(EXIT_FAILURE);
+	} else if (ret < 0) {
+		fprintf(stderr, ERRSTR "cannot load config file %s\n", path);
+		exit(EXIT_FAILURE);
+	}
+	talloc_free(snapshot_file);
+}
 
 /* A drop-in is named *.conf, and is not hidden */
 static bool is_dropin_name(const char *name)
@@ -1993,14 +2057,11 @@ static char **list_snapshot_dropins(struct ini_st *ctx, const char *dir,
 
 /* Parses the drop-ins of @cfg_file after it, with config-version = 2 */
 static void parse_dropins(struct ini_st *ctx, const char *cfg_file,
-			  dropin_source_t source)
+			  cfg_source_t source)
 {
-	char *dir, *prefix, *parsed;
-	const char *main_file = ctx->file;
-	const char *to_parse;
+	char *dir, *prefix;
 	char **paths;
 	size_t n, i;
-	int ret;
 
 	dir = talloc_asprintf(ctx->pool, "%s.d", cfg_file);
 	prefix = talloc_asprintf(ctx->pool, "%s/", dir);
@@ -2010,13 +2071,13 @@ static void parse_dropins(struct ini_st *ctx, const char *cfg_file,
 	}
 
 	/* also when the drop-ins are no longer read, after a reload */
-	if (source == DROPINS_FROM_DIR_TO_SNAPSHOT)
+	if (source == CFG_FROM_FILES_TO_SNAPSHOT)
 		snapshot_remove_prefix(config_snapshot, prefix);
 
 	if (!ctx->reads_dropins)
 		goto cleanup;
 
-	if (source == DROPINS_FROM_SNAPSHOT)
+	if (source == CFG_FROM_SNAPSHOT)
 		paths = list_snapshot_dropins(ctx, dir, &n);
 	else
 		paths = list_dropins(ctx, dir, &n);
@@ -2026,45 +2087,10 @@ static void parse_dropins(struct ini_st *ctx, const char *cfg_file,
 		if (!ctx->reload && !ctx->is_worker)
 			fprintf(stderr, NOTESTR "parsing drop-in %s\n",
 				paths[i]);
-
-		parsed = NULL;
-		if (source == DROPINS_FROM_SNAPSHOT &&
-		    snapshot_lookup_filename(config_snapshot, paths[i],
-					     &parsed) < 0) {
-			fprintf(stderr,
-				ERRSTR "cannot find snapshot for file %s\n",
-				paths[i]);
-			exit(EXIT_FAILURE);
-		}
-
-		/* a worker parses the snapshot, but reports the drop-in */
-		to_parse = paths[i];
-		if (parsed != NULL)
-			to_parse = parsed;
-		ctx->file = paths[i];
-		ret = ini_parse(to_parse, cfg_ini_handler, ctx);
-		if (ret > 0) {
-			fprintf(stderr,
-				ERRSTR "config file error in %s line %d\n",
-				paths[i], ret);
-			exit(EXIT_FAILURE);
-		} else if (ret < 0) {
-			fprintf(stderr, ERRSTR "cannot load config file %s\n",
-				paths[i]);
-			exit(EXIT_FAILURE);
-		}
-		talloc_free(parsed);
-
-		if (source == DROPINS_FROM_DIR_TO_SNAPSHOT &&
-		    snapshot_create(config_snapshot, paths[i]) < 0) {
-			fprintf(stderr,
-				ERRSTR "cannot snapshot config file %s\n",
-				paths[i]);
-			exit(EXIT_FAILURE);
-		}
+		parse_one_file(ctx, paths[i], source);
 	}
 	ctx->in_dropin = false;
-	ctx->file = main_file;
+	ctx->file = cfg_file;
 	talloc_free(paths);
 
 cleanup:
@@ -2072,132 +2098,75 @@ cleanup:
 	talloc_free(prefix);
 }
 
+/* Snapshots the TLS files the worker reads: the certificate, DH parameters
+ * and OCSP response of each vhost */
+static void snapshot_tls_files(struct list_head *head)
+{
+	vhost_cfg_st *vhost = NULL;
+	size_t index;
+
+	list_for_each(head, vhost, list)
+	{
+		snapshot_create(config_snapshot,
+				vhost->static_config.dh_params_file);
+		snapshot_create(config_snapshot, vhost->config->ocsp_response);
+		for (index = 0; index < vhost->static_config.cert_size;
+		     index++) {
+			snapshot_create(config_snapshot,
+					vhost->static_config.cert[index]);
+		}
+	}
+}
+
+/* Has the worker read the TLS files from the snapshot */
+static void replace_tls_files_with_snapshot(struct list_head *head)
+{
+	vhost_cfg_st *vhost = NULL;
+	size_t index;
+
+	list_for_each(head, vhost, list)
+	{
+		replace_file_with_snapshot(
+			&vhost->static_config.dh_params_file);
+		replace_file_with_snapshot(&vhost->config->ocsp_response);
+		for (index = 0; index < vhost->static_config.cert_size;
+		     index++) {
+			replace_file_with_snapshot(
+				&vhost->static_config.cert[index]);
+		}
+	}
+}
+
 static void parse_cfg_file(void *pool, const char *file, struct list_head *head,
 			   unsigned int flags)
 {
-	int ret, silent = 0;
+	int silent = 0;
 	ReloadableConfig *config;
 	struct ini_st ctx;
 	vhost_cfg_st *vhost = NULL;
 	vhost_cfg_st *defvhost;
+	cfg_source_t source = cfg_source(flags);
+	const char *cfg_file;
+
+	if (file == NULL) {
+		fprintf(stderr, ERRSTR "no config file!\n");
+		exit(EXIT_FAILURE);
+	}
+	cfg_file = resolve_cfg_file(file, source);
 
 	memset(&ctx, 0, sizeof(ctx));
-	ctx.file = file;
 	ctx.pool = pool;
 	ctx.reload = (flags & CFG_FLAG_RELOAD) ? 1 : 0;
 	ctx.is_worker = (flags & CFG_FLAG_WORKER) ? 1 : 0;
 	ctx.head = head;
 
-#if defined(PROC_FS_SUPPORTED)
-	// Worker always reads from snapshot
-	if ((flags & CFG_FLAG_WORKER) == CFG_FLAG_WORKER) {
-		char *snapshot_file = NULL;
-		const char *cfg_name = file;
+	parse_one_file(&ctx, cfg_file, source);
+	parse_dropins(&ctx, cfg_file, source);
 
-		if (snapshot_lookup_filename(config_snapshot, file,
-					     &snapshot_file) < 0) {
-			cfg_name = OLD_DEFAULT_CFG_FILE;
-			if (snapshot_lookup_filename(config_snapshot, cfg_name,
-						     &snapshot_file) < 0) {
-				fprintf(stderr,
-					ERRSTR
-					"snapshot_lookup failed for file %s\n",
-					file);
-				exit(EXIT_FAILURE);
-			}
-		}
-
-		ret = ini_parse(snapshot_file, cfg_ini_handler, &ctx);
-		if (ret != 0) {
-			CONFIG_ERROR(file, ret);
-			exit(EXIT_FAILURE);
-		}
-		talloc_free(snapshot_file);
-		parse_dropins(&ctx, cfg_name, DROPINS_FROM_SNAPSHOT);
-
-		// Walk the config, replacing filename with the snapshot equivalent
-		list_for_each(head, vhost, list)
-		{
-			size_t index;
-
-			replace_file_with_snapshot(
-				&vhost->static_config.dh_params_file);
-			replace_file_with_snapshot(
-				&vhost->config->ocsp_response);
-			for (index = 0; index < vhost->static_config.cert_size;
-			     index++) {
-				replace_file_with_snapshot(
-					&vhost->static_config.cert[index]);
-			}
-		}
-	} else {
-		const char *local_cfg_file = file;
-
-		if (local_cfg_file == NULL) {
-			fprintf(stderr, ERRSTR "no config file!\n");
-			exit(EXIT_FAILURE);
-		}
-
-		/* parse configuration
-		*/
-		ret = ini_parse(local_cfg_file, cfg_ini_handler, &ctx);
-		if (ret < 0 && strcmp(file, DEFAULT_CFG_FILE) == 0) {
-			local_cfg_file = OLD_DEFAULT_CFG_FILE;
-			ret = ini_parse(local_cfg_file, cfg_ini_handler, &ctx);
-		}
-
-		if (ret != 0) {
-			CONFIG_ERROR(local_cfg_file, ret);
-			exit(EXIT_FAILURE);
-		}
-
-		ret = snapshot_create(config_snapshot, local_cfg_file);
-		if (ret < 0) {
-			fprintf(stderr,
-				ERRSTR "cannot snapshot config file %s\n",
-				local_cfg_file);
-			exit(EXIT_FAILURE);
-		}
-		parse_dropins(&ctx, local_cfg_file,
-			      DROPINS_FROM_DIR_TO_SNAPSHOT);
-		list_for_each(head, vhost, list)
-		{
-			size_t index;
-
-			snapshot_create(config_snapshot,
-					vhost->static_config.dh_params_file);
-			snapshot_create(config_snapshot,
-					vhost->config->ocsp_response);
-			for (index = 0; index < vhost->static_config.cert_size;
-			     index++) {
-				snapshot_create(
-					config_snapshot,
-					vhost->static_config.cert[index]);
-			}
-		}
-	}
-#else
-	const char *local_cfg_file = file;
-
-	if (local_cfg_file == NULL) {
-		fprintf(stderr, ERRSTR "no config file!\n");
-		exit(EXIT_FAILURE);
-	}
-
-	/* parse configuration
-	*/
-	ret = ini_parse(local_cfg_file, cfg_ini_handler, &ctx);
-	if (ret < 0 && file != NULL && strcmp(file, DEFAULT_CFG_FILE) == 0) {
-		local_cfg_file = OLD_DEFAULT_CFG_FILE;
-		ret = ini_parse(local_cfg_file, cfg_ini_handler, &ctx);
-	}
-
-	if (ret != 0) {
-		CONFIG_ERROR(local_cfg_file, ret);
-		exit(EXIT_FAILURE);
-	}
-	parse_dropins(&ctx, local_cfg_file, DROPINS_FROM_DIR);
-#endif
+	if (source == CFG_FROM_SNAPSHOT)
+		replace_tls_files_with_snapshot(head);
+	else if (source == CFG_FROM_FILES_TO_SNAPSHOT)
+		snapshot_tls_files(head);
 
 	/* Step 2: apply to each named vhost the default vhost's lists that its
 	 * section did not set (REQ-CONFIG-CFG-010). This must precede step 3,
