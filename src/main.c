@@ -1298,6 +1298,11 @@ static void listen_watcher_cb(EV_P_ ev_io *w, int revents)
 			ws->tun_fd = -1;
 			set_cloexec_flag(fd, false);
 			ws->conn_fd = fd;
+			if (snapshot_set_inheritable(config_snapshot) < 0) {
+				mslog(s, NULL, LOG_ERR,
+				      "cannot pass the config snapshot to the worker");
+				exit(EXIT_FAILURE);
+			}
 			ws->conn_type = stype;
 			ws->session_start_time = time(NULL);
 

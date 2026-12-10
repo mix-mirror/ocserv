@@ -20,10 +20,23 @@ verify_env_set "USER_AGENT"
 verify_env_set "DEVICE_PLATFORM"
 verify_env_set "DEVICE_TYPE"
 
+# count_snapshot_fds PID: the config snapshot descriptors PID holds
+count_snapshot_fds() {
+	ls -l /proc/$1/fd/ 2>/dev/null | grep -c " -> /tmp/ocserv_"
+}
+
 # VPNNET_BASE is exported by the test (test-pass-script) to ocserv
 case "$REASON" in
   connect)
 	verify_env_set "DEVICE"
+
+	# REQ-CONFIG-SEC-003: scripts do not inherit the config snapshot
+	n=$(count_snapshot_fds $$)
+	if test "$n" != 0; then
+		echo "FAIL: expected no snapshot fds in the script, got $n:" >&2
+		ls -l /proc/$$/fd/ >&2
+		exit 1
+	fi
 
 	test "${OCSERV_DNS}" = "${VPNNET_BASE}.1 203.0.113.1 " && \
 	test "${OCSERV_DNS4}" = "${VPNNET_BASE}.1 203.0.113.1 " && \
