@@ -72,6 +72,80 @@ echo -n "Connecting to obtain cookie (with certificate without UID OID)... "
 
 echo ok
 
+EKU_DIR=$(mktemp -d)
+cat > "${EKU_DIR}/serverauth.tmpl" <<'EOF'
+dn = "uid=test,cn=ServerAuth EKU user"
+tls_www_server
+signing_key
+encryption_key
+expiration_days = 30
+serial = 0x51d82f21
+EOF
+certtool --generate-certificate --load-privkey "${srcdir}/certs/user-key.pem" \
+	--load-ca-certificate "${srcdir}/certs/ca.pem" \
+	--load-ca-privkey "${srcdir}/certs/ca-key.pem" \
+	--template "${EKU_DIR}/serverauth.tmpl" \
+	--outfile "${EKU_DIR}/user-cert-serverauth.pem" >/dev/null 2>&1 || {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Could not generate serverAuth-only EKU certificate!"
+}
+
+cat > "${EKU_DIR}/anyeku.tmpl" <<'EOF'
+dn = "uid=test,cn=AnyEKU user"
+key_purpose_oid = 2.5.29.37.0
+signing_key
+encryption_key
+expiration_days = 30
+serial = 0x51d82f22
+EOF
+certtool --generate-certificate --load-privkey "${srcdir}/certs/user-key.pem" \
+	--load-ca-certificate "${srcdir}/certs/ca.pem" \
+	--load-ca-privkey "${srcdir}/certs/ca-key.pem" \
+	--template "${EKU_DIR}/anyeku.tmpl" \
+	--outfile "${EKU_DIR}/user-cert-anyeku.pem" >/dev/null 2>&1 || {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Could not generate anyExtendedKeyUsage EKU certificate!"
+}
+
+cat > "${EKU_DIR}/noeku.tmpl" <<'EOF'
+dn = "uid=test,cn=NoEKU user"
+signing_key
+encryption_key
+expiration_days = 30
+serial = 0x51d82f23
+EOF
+certtool --generate-certificate --load-privkey "${srcdir}/certs/user-key.pem" \
+	--load-ca-certificate "${srcdir}/certs/ca.pem" \
+	--load-ca-privkey "${srcdir}/certs/ca-key.pem" \
+	--template "${EKU_DIR}/noeku.tmpl" \
+	--outfile "${EKU_DIR}/user-cert-noeku.pem" >/dev/null 2>&1 || {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Could not generate no-EKU certificate!"
+}
+
+echo -n "Connecting to obtain cookie (with serverAuth-only EKU certificate)... "
+( echo "test" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT -q $ADDRESS:$PORT --sslkey ${srcdir}/certs/user-key.pem -c ${EKU_DIR}/user-cert-serverauth.pem -u test --servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= --cookieonly >/dev/null 2>&1 ) && {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Should not have connected with serverAuth-only EKU certificate!"
+}
+echo ok
+
+echo -n "Connecting to obtain cookie (with anyExtendedKeyUsage EKU certificate)... "
+( echo "test" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT -q $ADDRESS:$PORT --sslkey ${srcdir}/certs/user-key.pem -c ${EKU_DIR}/user-cert-anyeku.pem -u test --servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= --cookieonly >/dev/null 2>&1 ) || {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Could not connect with anyExtendedKeyUsage EKU certificate!"
+}
+echo ok
+
+echo -n "Connecting to obtain cookie (with certificate lacking EKU extension)... "
+( echo "test" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT -q $ADDRESS:$PORT --sslkey ${srcdir}/certs/user-key.pem -c ${EKU_DIR}/user-cert-noeku.pem -u test --servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= --cookieonly >/dev/null 2>&1 ) || {
+	rm -rf "${EKU_DIR}"
+	fail $PID "Could not connect with certificate lacking EKU extension!"
+}
+echo ok
+
+rm -rf "${EKU_DIR}"
+
 cleanup
 
 exit 0
