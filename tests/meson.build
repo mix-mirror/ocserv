@@ -192,7 +192,7 @@ if have_cwrap
   test_env.set('SYSLOG_SHIM', syslog_shim.full_path())
 
   cwrap_scripts = [
-    'test-pass', 'test-pass-cert', 'test-pass-cert-rfc822name',
+    'test-pass', 'test-profile-name', 'test-pass-cert', 'test-pass-cert-rfc822name',
     'test-cert', 'test-group-pass', 'test-pass-group-cert',
     'test-pass-group-cert-no-pass', 'test-sighup',
     'test-enc-key', 'test-sighup-key-change',

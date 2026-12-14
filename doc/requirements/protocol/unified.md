@@ -886,8 +886,9 @@ AC-CLIENT-AUTH-012, AC-CLIENT-AUTH-013, REQ-PROTO-AUTH-005
 additionally serve a fixed set of Cisco-ASA-portal-mimicking URLs
 (`/profiles/*`, `/VPNManifest.xml`, `/1/*`, `/+CSCOT+/*`, `/logout`) and MUST,
 when `xml_config_file` is configured, (a) append a `<vpn-profile-manifest>` XML
-fragment referencing `/profiles/<xml_config_file>` to the auth-success body, and
-(b) set a `webvpnc=` cookie advertising the same profile URI and a SHA1 hash.
+fragment referencing `/profiles/<name>`, `<name>` being the file name of
+`xml_config_file`, to the auth-success body, and (b) set a `webvpnc=` cookie
+advertising the same profile URI and a SHA1 hash.
 `/profiles/<anything>` always serves the single configured `xml_config_file`
 regardless of the URL suffix (confirmed: no path-traversal exposure via this
 mechanism, since the suffix is not used for file selection at all).

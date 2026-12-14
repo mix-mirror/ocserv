@@ -1,0 +1,70 @@
+#!/bin/sh
+#
+# Copyright (C) 2026 Andrei-Alexandru Bleortu
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>
+
+# The client profile is advertised by its file name: user-profile is a path
+# on the server, and the client saves the profile under the name it is given.
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+NO_NEED_ROOT=1
+PIDFILE=ocserv-pid.$$.tmp
+TMPFILE=profile.$$.tmp
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+eval "${GETPORT}"
+
+if ! ${SERV} --version 2>&1 | grep -q AnyConnect; then
+	echo "The profile is only advertised with AnyConnect compatibility"
+	exit 77
+fi
+
+echo "Testing the name the client profile is advertised under... "
+
+update_config test1.config
+printf '\nuser-profile = %s\n' "${srcdir}/../doc/profile.xml" >>${CONFIG}
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+
+( echo "test" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT --dump-http-traffic \
+	$ADDRESS:$PORT -u test --servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= \
+	--cookieonly >${TMPFILE} 2>&1 ) ||
+	fail $PID "Could not receive cookie from server"
+
+if ! grep -q '<uri>/profiles/profile.xml</uri>' ${TMPFILE}; then
+	grep -i 'profile' ${TMPFILE}
+	fail $PID "The profile manifest does not name the file"
+fi
+
+if ! grep -q 'fu:profiles%2Fprofile.xml&' ${TMPFILE}; then
+	grep -i 'webvpnc' ${TMPFILE}
+	fail $PID "The webvpnc cookie does not name the file"
+fi
+
+if grep -q 'profiles/.\+/profile.xml\|profiles%2F%2F\|profiles%2F/' ${TMPFILE}; then
+	fail $PID "The server's path to the profile was advertised"
+fi
+
+rm -f ${TMPFILE}
+
+cleanup
+
+exit 0
