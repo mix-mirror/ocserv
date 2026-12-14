@@ -313,8 +313,10 @@ require_oc_client() {
 # oc_client [OPTIONS] COMMAND [ARGS]: runs tests/oc-client.py
 # (REQ-GEN-TEST-014) against the server at ADDRESS:PORT, through
 # socket_wrapper when the test uses it, or at localhost:PORT otherwise
+# OC_CMDNS, if set, is a command prefix the client runs under, such as
+# ${CMDNS1} to run it in a network namespace (ns.sh)
 oc_client() {
-	env ${SOCKDIR:+LD_PRELOAD=libsocket_wrapper.so} \
+	${OC_CMDNS} env ${SOCKDIR:+LD_PRELOAD=libsocket_wrapper.so} \
 		python3 "${srcdir}/oc-client.py" \
 		--address ${ADDRESS:-localhost} --port ${PORT} "$@"
 }

@@ -631,14 +631,19 @@ def cmd_cstp_echo(server, args):
     to back, each record in its own TLS record. The worker reads the one
     record there is, and must then go back to its event loop to forward
     the reply from the TUN device. Succeeds if every request is answered
-    within the timeout, refuses if one is not."""
+    within the timeout, refuses if one is not, or if a data packet which
+    is neither IPv4 nor IPv6 arrives."""
     tun = Tunnel(server, args.cookie)
     ident = os.getpid() & 0xFFFF
     replies = set()
+    non_ip = []
 
     def answered(seqs, what):
         def handle(packet_type, payload):
-            if packet_type == AC_PKT_DATA:
+            if packet_type == AC_PKT_DATA and \
+                    (not payload or (payload[0] >> 4) not in (4, 6)):
+                non_ip.append(payload[:8].hex())
+            elif packet_type == AC_PKT_DATA:
                 seq = echo_reply_seq(payload, args.target, tun.address,
                                      ident)
                 if seq is not None:
@@ -661,6 +666,10 @@ def cmd_cstp_echo(server, args):
     tun.send(tun.echo_requests(args.target, ident, burst))
     if not answered(burst, "%d echo requests sent back to back"
                     % args.count):
+        return REFUSED
+    if non_ip:
+        server.report("%d data packet(s) neither IPv4 nor IPv6, starting %s"
+                      % (len(non_ip), ", ".join(non_ip)))
         return REFUSED
     return OK
 

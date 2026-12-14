@@ -8,6 +8,10 @@
 - Added support for split configuration: with config-version = 2, the '*.conf'
   files of the directory named after the configuration file with '.d'
   appended (e.g., /etc/ocserv/ocserv.conf.d/) are read after it.
+- Bringing up a session's tun device no longer clears its NOARP flag.
+  With arp_notify enabled on the server, the kernel then announced the
+  device's address with an ARP packet, which was sent to the client; the
+  Cisco Secure Client on Android ends the session on such a packet.
 
 
 * Version 1.6.1 (released 2026-12-05)
