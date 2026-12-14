@@ -1,0 +1,52 @@
+#!/bin/bash
+# Checks the ciphersuite the server picks in the legacy DTLS negotiation,
+# from the X-DTLS-CipherSuite header of its CONNECT reply. No DTLS
+# handshake takes place, so the result does not depend on what the
+# GnuTLS of the test system supports.
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+OCCTL_SOCKET=./occtl-legacy-dtls-$$.socket
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+require_oc_client
+
+eval "${GETPORT}"
+
+echo "Testing the legacy DTLS ciphersuite negotiation... "
+
+function finish {
+  set +e
+  echo " * Cleaning up..."
+  cleanup
+  rm -f ${SERVER_LOG} ${OC_OUT} ${OC_LOG}
+}
+trap finish EXIT
+
+SERVER_LOG=$(mktemp)
+
+update_config test-ciphers.config
+# VERBOSE keeps the server's log, which oc_fail prints
+VERBOSE=1 launch_simple_server -d 1 -f -c ${CONFIG} >${SERVER_LOG} 2>&1
+PID=$!
+wait_server $PID
+
+connect() {
+	oc_run connect --user test --password test --dtls-ciphers "$1" ||
+		oc_fail "offered $1: the tunnel was not opened"
+}
+
+# Shows that legacy DTLS is negotiated at all, so that the negative
+# check below cannot pass because DTLS is off
+echo " * Positive: a client offering AES128-SHA is given it"
+connect AES128-SHA
+oc_expect "X-DTLS-CipherSuite: AES128-SHA\$" "offered AES128-SHA"
+
+echo " * Negative: a client offering only DES-CBC3-SHA is given no ciphersuite"
+connect DES-CBC3-SHA
+oc_expect_not "X-DTLS-CipherSuite:" \
+	"offered only DES-CBC3-SHA, which the server must not select"
+
+exit 0

@@ -1,4 +1,6 @@
 * Version 1.6.2 (unreleased)
+- The legacy DTLS negotiation no longer offers DES-CBC3-SHA; a client
+  offering only that ciphersuite stays on TLS (#799).
 - Enforce RFC 5280 Extended Key Usage extension when present.
 - OIDC browser login: token_endpoint_auth_method = client_secret_basic in
   the OIDC configuration sends the client credentials with HTTP Basic, for

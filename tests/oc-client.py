@@ -306,9 +306,10 @@ def cstp_record(payload):
 
 class Tunnel:
     """A tunnel opened with a CONNECT that carries a session cookie, over
-    which IPv4 packets travel in CSTP records."""
+    which IPv4 packets travel in CSTP records. Each (name, value) of
+    extra_headers is added to the CONNECT request."""
 
-    def __init__(self, server, cookie):
+    def __init__(self, server, cookie, extra_headers=()):
         self.server = server
         server.conn.connect()
         self.tls = server.conn.sock
@@ -319,7 +320,10 @@ class Tunnel:
                    "X-CSTP-Version: 1\r\n"
                    "X-CSTP-Hostname: cstp-burst\r\n"
                    "X-CSTP-Address-Type: IPv4\r\n"
-                   "\r\n" % (server.conn.host, server.user_agent, cookie))
+                   "%s"
+                   "\r\n" % (server.conn.host, server.user_agent, cookie,
+                             "".join("%s: %s\r\n" % h
+                                     for h in extra_headers)))
         first, _, headers = request.partition("\r\n")
         server.trace(">", first, headers.replace("\r\n", "\n"))
         self.tls.sendall(request.encode())
@@ -520,7 +524,10 @@ def cmd_login(server, args):
          arg("--group", help="group to propose, sent as given even if the "
              "form does not offer it"),
          arg("--user", required=True),
-         arg("--password", required=True))
+         arg("--password", required=True),
+         arg("--dtls-ciphers", metavar="LIST",
+             help="ask for legacy DTLS: send X-DTLS-CipherSuite: LIST, "
+             "sent as given even if the server supports none of it"))
 def cmd_connect(server, args):
     """Log in, open the tunnel and print the headers of the CONNECT reply.
 
@@ -530,8 +537,14 @@ def cmd_connect(server, args):
     result = cmd_login(server, args)
     if result != OK:
         return result
+    headers = []
+    if args.dtls_ciphers is not None:
+        # the server offers no DTLS to a client that sends no master
+        # secret, so a cipher list alone would never be answered
+        headers = [("X-DTLS-Master-Secret", os.urandom(48).hex()),
+                   ("X-DTLS-CipherSuite", args.dtls_ciphers)]
     try:
-        tun = Tunnel(server, server.cookies["webvpn"])
+        tun = Tunnel(server, server.cookies["webvpn"], headers)
     except ConnectRefused as e:
         server.report(str(e))
         return REFUSED

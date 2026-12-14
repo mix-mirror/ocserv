@@ -149,16 +149,6 @@ static const dtls_ciphersuite_st ciphersuites[] = {
 		.gnutls_cipher = GNUTLS_CIPHER_AES_128_CBC,
 		.server_prio = 50,
 	},
-	{
-		.oc_name = "DES-CBC3-SHA",
-		.gnutls_name =
-			"NONE:+VERS-DTLS0.9:+COMP-NULL:+3DES-CBC:+SHA1:+RSA:" WORKAROUND_STR,
-		.gnutls_version = GNUTLS_DTLS0_9,
-		.gnutls_mac = GNUTLS_MAC_SHA1,
-		.gnutls_kx = GNUTLS_KX_RSA,
-		.gnutls_cipher = GNUTLS_CIPHER_3DES_CBC,
-		.server_prio = 1,
-	},
 };
 
 static const dtls_ciphersuite_st ciphersuites12[] = {
