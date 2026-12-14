@@ -330,30 +330,33 @@ allocation failure; it MUST NOT loop indefinitely searching for a free
 address in an exhausted pool.
 **Strength:** MUST
 **Status:** DERIVED
-**Source:** src/ip-lease.c:198-205 (`#define MAX_IP_TRIES 16`,
-`max_loops = MAX_IP_TRIES`)
+**Source:** src/ip-lease.c `get_ipv4_lease()`, `get_ipv6_lease()`
+(`MAX_IP_TRIES`, `FIXED_IPS`, `ip_from_seed()`)
 **Acceptance:** unit, local — configure an address pool with 0 free
 addresses; confirm `get_ipv4_lease` returns an error within `MAX_IP_TRIES`
 iterations (bounded time), not a hang. With `predictable-ips` enabled,
 `proc->ipv4_seed` is set once at session creation to
-`hash_any(username, ...)` (src/sec-mod-auth.c:571-573) and consumed only on
-the *first* loop iteration (`max_loops == MAX_IP_TRIES`,
-src/ip-lease.c:313-314). If that single deterministic candidate is rejected
-by `is_ipv4_ok()` (already leased, or equal to the network/broadcast
-address), the function does **not** retry other deterministic addresses
-derived from the seed — it falls through to the same candidates used in the
-non-predictable case: up to 5 further attempts via `gnutls_rnd()`
-(src/ip-lease.c:316-326, true random) followed by up to 10 attempts via
-`ip_from_seed()` chained off the last random value (src/ip-lease.c:327-332),
-all under the same `max_loops`/`MAX_IP_TRIES` counter. Fallback behavior: a
-colliding predictable seed silently degrades to random IP assignment for
-that session, matching the "IP stays the same for the same user when
-possible" wording in `doc/sample.config` (predictable-ips); after all 16
-attempts fail, `ERR_NO_IP` is returned regardless of `predictable_ips`.
-Positive test: with `predictable-ips = true` and the hashed candidate for a
-test username already leased to another session, confirm the new session
-receives a different (non-deterministic) IP within `MAX_IP_TRIES`
-iterations rather than hanging or erroring.
+`hash_any(username, ...)` (src/sec-mod-auth.c
+`handle_secm_session_open_cmd()`). The candidates are tried in this
+order, all under the same `max_loops`/`MAX_IP_TRIES` counter: (1) one
+derived from the seed; (2) up to `FIXED_IPS` (5) more, each
+`ip_from_seed()` of the previous candidate, so the whole chain of 6 is
+determined by the seed and the network, for IPv4 and IPv6 alike; (3) up
+to 10 drawn with `gnutls_rnd()`, each with every host bit of the network
+random, so that for any prefix length they can reach every free address
+(a fixed host bit in a `/96` or longer IPv6 network would make them all
+the network address). A rejected candidate (already leased,
+or reserved per REQ-MAIN-NET-001) moves on to the next one, so a user
+whose seed-derived addresses are all taken degrades to a random address,
+matching the "IP stays the same for the same user when possible" wording
+in `doc/sample.config` (predictable-ips); after all 16 attempts fail,
+`ERR_NO_IP` is returned regardless of `predictable_ips`. Positive test:
+CI (root) — `tests/ipv6-lease-random`: with `predictable-ips = true`,
+6 concurrent IPv6 sessions of one user, disconnected and connected again
+in the same order, receive the same 6 addresses, which requires the
+chained candidates to be distinct; with `ipv6-network` a `/112`, a 7th
+and 8th session, served only by the random candidates, each receive an
+address.
 **Links:** REQ-SECMOD-SESSION (predictable_ips / ipv4_seed, see
 src/sec-mod-auth.c:570-579)
 

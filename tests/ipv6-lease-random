@@ -1,0 +1,124 @@
+#!/bin/sh
+#
+# Copyright (C) 2026 Nikos Mavrogiannopoulos
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+# REQ-MAIN-NET-002: with predictable-ips, the six seed-derived IPv6
+# candidates of a user are distinct and the same on every connection.
+# Once they are taken, the random candidates still find a free address
+# in a /112 network.
+
+SERV="${SERV:-../src/ocserv}"
+OCCTL="${OCCTL:-../src/occtl/occtl}"
+srcdir=${srcdir:-.}
+PIN=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8=
+OCCTL_SOCKET=./occtl-ipv6-lease-random-$$.socket
+RECORD=./record-ip.$$.sh
+CLIENTS=8
+SEEDED=6
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+eval "${GETPORT}"
+
+if test "$(id -u)" != "0"; then
+	echo "This test must be run as root"
+	exit 77
+fi
+
+stop_clients() {
+	for i in $(seq 1 ${CLIENTS}); do
+		test -f cli-pid.$i.$$ && kill $(cat cli-pid.$i.$$) >/dev/null 2>&1
+		rm -f cli-pid.$i.$$
+	done
+}
+
+finish() {
+	set +e
+	stop_clients
+	rm -f ${RECORD} ip.*.$$ round1.$$ round2.$$
+	cleanup_client_server
+}
+trap finish EXIT
+
+# connect N: connect session N and store its IPv6 address in ip.N.$$
+connect() {
+	rm -f ip.$1.$$
+	echo "test" | IPFILE=ip.$1.$$ ${OPENCONNECT} -q localhost:${PORT} \
+		-u test --servercert=${PIN} --passwd-on-stdin \
+		--script="/bin/sh ${RECORD}" --pid-file=cli-pid.$1.$$ \
+		-b >/dev/null 2>&1
+	if test $? != 0; then
+		fail $PID "FAIL: expected session $1 to get an IPv6 lease in ${VPNNET6}, got a connection failure"
+	fi
+	wait_file_contents ip.$1.$$ ':' 10
+}
+
+wait_no_users() {
+	for i in $(seq 1 20); do
+		${OCCTL} -s ${OCCTL_SOCKET} show users | grep -q ' test ' || return 0
+		sleep 1
+	done
+	fail $PID "FAIL: expected all sessions to be closed, got: $(${OCCTL} -s ${OCCTL_SOCKET} show users)"
+}
+
+cat >${RECORD} <<'EOF'
+test "${reason}" = connect || exit 0
+echo "${INTERNAL_IP6_ADDRESS:-${INTERNAL_IP6_NETMASK}}" >"${IPFILE}"
+EOF
+
+echo "Testing seed-derived and random IPv6 lease candidates in ${VPNNET6}... "
+
+update_config ipv6-lease-random.config
+if test "$VERBOSE" = 1; then
+	DEBUG="-d 3"
+fi
+
+launch_simple_server ${DEBUG} -f -c "${CONFIG}"
+PID=$!
+wait_server $PID
+
+# All sessions of user "test" share one predictable seed, so the first
+# six sessions, connected in order, take the six seed-derived candidates.
+for round in 1 2; do
+	echo -n "Round ${round}: connecting ${SEEDED} sessions... "
+	for i in $(seq 1 ${SEEDED}); do
+		connect $i
+	done
+	cat $(seq -f "ip.%g.$$" 1 ${SEEDED}) >round${round}.$$
+	echo ok
+	if test ${round} = 1; then
+		stop_clients
+		wait_no_users
+	fi
+done
+
+expected=$(tr '\n' ' ' <round1.$$)
+got=$(tr '\n' ' ' <round2.$$)
+if test "${expected}" != "${got}"; then
+	fail $PID "FAIL: expected the same addresses on reconnection: ${expected}, got: ${got}"
+fi
+
+# The remaining sessions can only be served by the random candidates.
+for i in $(seq $((SEEDED + 1)) ${CLIENTS}); do
+	echo -n "Connecting session $i... "
+	connect $i
+	echo ok
+done
+
+exit 0

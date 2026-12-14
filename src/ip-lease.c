@@ -487,6 +487,9 @@ static int get_ipv6_lease(main_server_st *s, struct proc_st *proc)
 	((struct sockaddr_in6 *)&tmp)->sin6_family = AF_INET6;
 	((struct sockaddr_in6 *)&tmp)->sin6_port = 0;
 
+	memset(&rnd, 0, sizeof(rnd));
+	((struct sockaddr_in6 *)&rnd)->sin6_family = AF_INET6;
+
 	do {
 		if (max_loops == 0) {
 			mslog(s, NULL, LOG_ERR,
@@ -495,16 +498,13 @@ static int get_ipv6_lease(main_server_st *s, struct proc_st *proc)
 			goto fail;
 		}
 
-		memset(&rnd, 0, sizeof(rnd));
-		((struct sockaddr_in6 *)&rnd)->sin6_family = AF_INET6;
-
 		if (max_loops == MAX_IP_TRIES) {
 			ip_from_seed(proc->ipv4_seed, 4, SA_IN6_U8_P(&rnd),
 				     sizeof(struct in6_addr));
 		} else {
 			if (max_loops < MAX_IP_TRIES - FIXED_IPS) {
 				ret = gnutls_rnd(GNUTLS_RND_NONCE,
-						 SA_IN_U8_P(&rnd),
+						 SA_IN6_U8_P(&rnd),
 						 sizeof(struct in6_addr));
 				if (ret < 0) {
 					mslog(s, proc, LOG_ERR,
