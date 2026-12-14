@@ -41,6 +41,8 @@ MOCKPORT=${PORT}
 eval "${GETPORT}"
 
 MOCKADDRESS=127.0.0.3
+CLIENT_ID=ocserv
+CLIENT_SECRET=test-client-secret
 
 echo "Testing the OpenID Connect authorization code flow... "
 
@@ -70,7 +72,9 @@ SOCKET_WRAPPER_DEFAULT_IFACE=3 LD_PRELOAD=libsocket_wrapper.so \
 	--address ${MOCKADDRESS} --port ${MOCKPORT} \
 	--datadir "${PWD}/${OIDCDIR}/data" \
 	--minter "${PWD}/gen_oidc_test_data" \
-	--user testuser --group Developers --audience ocserv &
+	--user testuser --group Developers --audience "${CLIENT_ID}" \
+	--client-id "${CLIENT_ID}" --client-secret "${CLIENT_SECRET}" \
+	--client-auth post &
 MOCKPID=$!
 
 # The server fetches the metadata as it starts, so the provider has to be
@@ -99,7 +103,8 @@ write_oidc_config() {
     "openid_configuration_url": "http://${MOCKADDRESS}:${MOCKPORT}/.well-known/openid-configuration",
     "user_name_claim": "preferred_username",
     "required_claims": {},
-    "client_id": "ocserv",
+    "client_id": "${CLIENT_ID}",
+    "client_secret": "${CLIENT_SECRET}",
     "redirect_uri": "https://${ADDRESS}:${PORT}/sso/callback$2",
     "groups_claim": "groups",
     "minimum_jwk_refresh_time": 0
@@ -689,6 +694,145 @@ fi
 if test -z "$(get_login_url Developers)"; then
 	fail $PID "The server stopped serving logins"
 fi
+echo "OK"
+
+# The same code flow must also work with explicit client_secret_post and
+# without a secret. A provider requiring another method rejects the request.
+restart_provider() {
+	method=$1
+	kill $PID
+	wait $PID
+	kill ${MOCKPID}
+	wait ${MOCKPID}
+	server_port=${PORT}
+	eval "${GETPORT}"
+	MOCKPORT=${PORT}
+	PORT=${server_port}
+	set -- --client-id "${CLIENT_ID}" --client-auth "${method}"
+	if test "${method}" != "none"; then
+		set -- "$@" --client-secret "${CLIENT_SECRET}"
+	fi
+	SOCKET_WRAPPER_DEFAULT_IFACE=3 LD_PRELOAD=libsocket_wrapper.so python3 ${srcdir}/oidc-mock-provider.py \
+		--address ${MOCKADDRESS} --port ${MOCKPORT} \
+		--datadir "${PWD}/${OIDCDIR}/data" \
+		--minter "${PWD}/gen_oidc_test_data" \
+		--user testuser --group Developers --audience "${CLIENT_ID}" "$@" &
+	MOCKPID=$!
+	i=0
+	while ! eval ${CURL} "http://${MOCKADDRESS}:${MOCKPORT}/jwks" \
+		--output /dev/null; do
+		i=$((i + 1))
+		if test $i -ge 150; then
+			fail $PID "The restarted provider did not start"
+		fi
+		sleep 0.2
+	done
+}
+
+echo "Checking client_secret_basic against a Basic-only provider"
+restart_provider basic
+write_oidc_config ""
+update_config test-oidc-code-auth.config
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+rm -f ${COOKIEJAR}
+touch ${COOKIEJAR}
+refused_exchange() {
+	: >${COOKIEJAR}
+	LOGIN_URL=$(get_login_url Developers)
+	CALLBACK=$(browse ${COOKIEJAR} "${LOGIN_URL}")
+	if test -z "${CALLBACK}"; then
+		fail $PID "FAIL: expected a provider authorization code"
+	fi
+	if test -n "$(browse ${COOKIEJAR} "${CALLBACK}")" ||
+	   grep -q acSamlv2Token ${COOKIEJAR}; then
+		fail $PID "FAIL: rejected client authentication yielded a login token"
+	fi
+	CODE=$(echo "${CALLBACK}" | sed -n 's/.*[?&]code=\([0-9a-f]*\).*/\1/p')
+	EXCHANGES=$(eval ${CURL} "http://${MOCKADDRESS}:${MOCKPORT}/exchanges?code=${CODE}")
+	if test "${EXCHANGES}" != "1"; then
+		fail $PID "FAIL: expected one rejected exchange without fallback, got ${EXCHANGES}"
+	fi
+}
+# without the setting the secret goes into the request body, as before
+refused_exchange
+kill $PID
+wait $PID
+write_oidc_config '"token_endpoint_auth_method": "client_secret_basic",'
+update_config test-oidc-code-auth.config
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+rm -f ${COOKIEJAR}
+touch ${COOKIEJAR}
+TOKEN=$(follow_login ${COOKIEJAR} "$(get_login_url Developers)")
+if test -z "${TOKEN}" || ! claim_session Developers "${TOKEN}" | grep -q 'id="success"'; then
+	fail $PID "The Basic-only provider refused an explicit Basic client"
+fi
+echo "OK"
+
+echo "Checking a public client against a provider requiring no secret"
+restart_provider none
+write_oidc_config ""
+sed -i '/"client_secret":/d' data/oidc-code.json
+update_config test-oidc-code-auth.config
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+rm -f ${COOKIEJAR}
+touch ${COOKIEJAR}
+TOKEN=$(follow_login ${COOKIEJAR} "$(get_login_url Developers)")
+if test -z "${TOKEN}" || ! claim_session Developers "${TOKEN}" | grep -q 'id="success"'; then
+	fail $PID "The public client was refused"
+fi
+echo "OK"
+
+# Each credential is encoded independently before Basic joins them with ':'.
+for encoding in reserved spaces empty-basic empty-post; do
+	echo "Checking client credential encoding: ${encoding}"
+	method=basic
+	auth_setting='"token_endpoint_auth_method": "client_secret_basic",'
+	case "${encoding}" in
+	reserved) CLIENT_ID='client:id+%&'; CLIENT_SECRET='secret:part+%&' ;;
+	spaces) CLIENT_ID='client id'; CLIENT_SECRET='secret part' ;;
+	empty-basic) CLIENT_ID=ocserv; CLIENT_SECRET= ;;
+	empty-post)
+		CLIENT_ID=ocserv; CLIENT_SECRET=; method=post
+		auth_setting='"token_endpoint_auth_method": "client_secret_post",'
+		;;
+	esac
+	restart_provider "${method}"
+	write_oidc_config "${auth_setting}"
+	update_config test-oidc-code-auth.config
+	launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+	PID=$!
+	wait_server $PID
+	TOKEN=$(follow_login ${COOKIEJAR} "$(get_login_url Developers)")
+	if test -z "${TOKEN}" || ! claim_session Developers "${TOKEN}" | grep -q 'id="success"'; then
+		fail $PID "FAIL: ${encoding} credentials were refused"
+	fi
+	echo "OK"
+done
+
+echo "Checking that a Basic-only provider rejects explicit POST without fallback"
+restart_provider basic
+write_oidc_config '"token_endpoint_auth_method": "client_secret_post",'
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+refused_exchange
+echo "OK"
+
+echo "Checking that a wrong client ID is rejected without fallback"
+kill $PID
+wait $PID
+CLIENT_ID=unregistered-client
+write_oidc_config '"token_endpoint_auth_method": "client_secret_basic",'
+launch_simple_sr_server -d 1 -p ${PIDFILE} -f -c ${CONFIG}
+PID=$!
+wait_server $PID
+refused_exchange
 echo "OK"
 
 if ! test -f ${PIDFILE}; then

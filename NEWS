@@ -1,5 +1,12 @@
 * Version 1.6.2 (unreleased)
 - Enforce RFC 5280 Extended Key Usage extension when present.
+- OIDC browser login: token_endpoint_auth_method = client_secret_basic in
+  the OIDC configuration sends the client credentials with HTTP Basic, for
+  token endpoints that do not accept them in the request body. The default,
+  client_secret_post, is unchanged. The server now refuses to start when
+  client_secret or token_endpoint_auth_method is not a JSON string, including
+  null, when the method is unknown, or when token_endpoint_auth_method is
+  set without client_secret.
 - LZS compression no longer clears a 128KiB table for every packet, which
   took longer than compressing a small packet. Its output is unchanged.
 - Added the config-version option in config file; with config-version = 2,
@@ -51,7 +58,6 @@
   no longer replaces long values with "(invalid)".
 - occtl no longer supports libGeoIP, whose databases are no longer
   published; the location lookup uses libmaxminddb only.
-
 
 * Version 1.6.0 (released 2026-10-16)
 - Send the RADIUS session ID as Acct-Session-Id in the Access-Request (#751)

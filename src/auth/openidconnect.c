@@ -179,6 +179,7 @@ typedef struct oidc_vctx_st {
 	char *token_endpoint;
 	const char *client_id;
 	const char *client_secret;
+	bool client_secret_post;
 	const char *redirect_uri;
 	const char *groups_claim;
 } oidc_vctx_st;
@@ -641,6 +642,8 @@ static void oidc_vhost_init(void **vctx, void *pool, void *additional)
 	const oidc_cfg_st *cfg = (const oidc_cfg_st *)additional;
 	const char *config = cfg != NULL ? cfg->config : NULL;
 	json_error_t err;
+	json_t *secret_json, *method_json;
+	const char *auth_method;
 	struct oidc_vctx_st *vc;
 
 	vc = talloc(pool, struct oidc_vctx_st);
@@ -655,6 +658,7 @@ static void oidc_vhost_init(void **vctx, void *pool, void *additional)
 	vc->token_endpoint = NULL;
 	vc->client_id = NULL;
 	vc->client_secret = NULL;
+	vc->client_secret_post = true;
 	vc->redirect_uri = NULL;
 	vc->groups_claim = NULL;
 	vc->mode = cfg != NULL ? cfg->mode : OIDC_MODE_BEARER;
@@ -722,8 +726,40 @@ static void oidc_vhost_init(void **vctx, void *pool, void *additional)
 
 	vc->client_id =
 		json_string_value(json_object_get(vc->config, "client_id"));
-	vc->client_secret =
-		json_string_value(json_object_get(vc->config, "client_secret"));
+	secret_json = json_object_get(vc->config, "client_secret");
+	method_json = json_object_get(vc->config, "token_endpoint_auth_method");
+	if (secret_json != NULL && !json_is_string(secret_json)) {
+		oc_syslog(LOG_ERR,
+			  "ocserv-oidc: client_secret must be a string");
+		exit(EXIT_FAILURE);
+	}
+	if (method_json != NULL && !json_is_string(method_json)) {
+		oc_syslog(
+			LOG_ERR,
+			"ocserv-oidc: token_endpoint_auth_method must be a string");
+		exit(EXIT_FAILURE);
+	}
+	vc->client_secret = json_string_value(secret_json);
+	auth_method = json_string_value(method_json);
+	if (auth_method == NULL ||
+	    strcmp(auth_method, "client_secret_post") == 0) {
+		vc->client_secret_post = true;
+	} else if (strcmp(auth_method, "client_secret_basic") == 0) {
+		vc->client_secret_post = false;
+	} else {
+		oc_syslog(
+			LOG_ERR,
+			"ocserv-oidc: unknown token_endpoint_auth_method '%s'; use client_secret_basic or client_secret_post",
+			auth_method);
+		exit(EXIT_FAILURE);
+	}
+	if (auth_method != NULL && vc->client_secret == NULL) {
+		oc_syslog(
+			LOG_ERR,
+			"ocserv-oidc: token_endpoint_auth_method '%s' requires client_secret",
+			auth_method);
+		exit(EXIT_FAILURE);
+	}
 	vc->redirect_uri =
 		json_string_value(json_object_get(vc->config, "redirect_uri"));
 	vc->groups_claim =
@@ -984,7 +1020,9 @@ static size_t oidc_json_parser_context_callback(char *ptr, size_t size,
  * application/x-www-form-urlencoded body.
  */
 static json_t *oidc_fetch_json_from_uri(void *pool, const char *uri,
-					const char *post_data)
+					const char *post_data,
+					const char *basic_user,
+					const char *basic_password)
 {
 	oidc_json_parser_context context = { pool, NULL, 0, 0 };
 	json_t *json = NULL;
@@ -1035,6 +1073,24 @@ static json_t *oidc_fetch_json_from_uri(void *pool, const char *uri,
 			"ocserv-oidc: failed to set the request timeout: URI %s, CURLcode %d",
 			uri, res);
 		goto cleanup;
+	}
+
+	if (basic_user != NULL) {
+		res = curl_easy_setopt(curl, CURLOPT_HTTPAUTH,
+				       (long)CURLAUTH_BASIC);
+		if (res == CURLE_OK)
+			res = curl_easy_setopt(curl, CURLOPT_USERNAME,
+					       basic_user);
+		if (res == CURLE_OK)
+			res = curl_easy_setopt(curl, CURLOPT_PASSWORD,
+					       basic_password);
+		if (res != CURLE_OK) {
+			oc_syslog(
+				LOG_ERR,
+				"ocserv-oidc: failed to set client authentication: URI %s, CURLcode %d",
+				uri, res);
+			goto cleanup;
+		}
 	}
 
 	if (post_data != NULL) {
@@ -1096,6 +1152,31 @@ cleanup:
 	return json;
 }
 
+/* RFC 6749 Appendix B uses '+' for spaces in form-encoded credentials. */
+static char *oidc_form_escape(void *pool, CURL *curl, const char *value)
+{
+	char *escaped = curl_easy_escape(curl, value, 0);
+	char *encoded, *read, *write;
+
+	if (escaped == NULL)
+		return NULL;
+	/* libcurl owns an immutable string; compact only our copy. */
+	encoded = talloc_strdup(pool, escaped);
+	curl_free(escaped);
+	if (encoded == NULL)
+		return NULL;
+	for (read = write = encoded; *read != 0;) {
+		if (strncmp(read, "%20", 3) == 0) {
+			*write++ = '+';
+			read += 3;
+		} else {
+			*write++ = *read++;
+		}
+	}
+	*write = 0;
+	return encoded;
+}
+
 /*
  * Exchange an authorization code for tokens (RFC 6749 section 4.1.3),
  * proving possession of the PKCE verifier. Returns the token endpoint
@@ -1111,6 +1192,10 @@ static json_t *oidc_token_exchange(oidc_vctx_st *vctx, const char *code,
 	char *esc_redirect = NULL;
 	char *esc_client = NULL;
 	char *esc_secret = NULL;
+	const char *body_secret_prefix = "";
+	const char *body_secret_value = "";
+	const char *basic_user = NULL;
+	const char *basic_pass = NULL;
 	char *body = NULL;
 
 	if (vctx->token_endpoint == NULL || vctx->client_id == NULL ||
@@ -1130,7 +1215,7 @@ static json_t *oidc_token_exchange(oidc_vctx_st *vctx, const char *code,
 	esc_code = curl_easy_escape(curl, code, 0);
 	esc_verifier = curl_easy_escape(curl, verifier, 0);
 	esc_redirect = curl_easy_escape(curl, vctx->redirect_uri, 0);
-	esc_client = curl_easy_escape(curl, vctx->client_id, 0);
+	esc_client = oidc_form_escape(vctx->pool, curl, vctx->client_id);
 
 	if (esc_code == NULL || esc_verifier == NULL || esc_redirect == NULL ||
 	    esc_client == NULL) {
@@ -1138,9 +1223,20 @@ static json_t *oidc_token_exchange(oidc_vctx_st *vctx, const char *code,
 	}
 
 	if (vctx->client_secret != NULL) {
-		esc_secret = curl_easy_escape(curl, vctx->client_secret, 0);
+		esc_secret =
+			oidc_form_escape(vctx->pool, curl, vctx->client_secret);
 		if (esc_secret == NULL) {
 			goto cleanup;
+		}
+	}
+
+	if (esc_secret != NULL) {
+		if (vctx->client_secret_post) {
+			body_secret_prefix = "&client_secret=";
+			body_secret_value = esc_secret;
+		} else {
+			basic_user = esc_client;
+			basic_pass = esc_secret;
 		}
 	}
 
@@ -1148,14 +1244,13 @@ static json_t *oidc_token_exchange(oidc_vctx_st *vctx, const char *code,
 		vctx->pool,
 		"grant_type=authorization_code&code=%s&redirect_uri=%s&client_id=%s&code_verifier=%s%s%s",
 		esc_code, esc_redirect, esc_client, esc_verifier,
-		esc_secret ? "&client_secret=" : "",
-		esc_secret ? esc_secret : "");
+		body_secret_prefix, body_secret_value);
 	if (body == NULL) {
 		goto cleanup;
 	}
 
 	response = oidc_fetch_json_from_uri(vctx->pool, vctx->token_endpoint,
-					    body);
+					    body, basic_user, basic_pass);
 	if (response == NULL) {
 		oc_syslog(LOG_NOTICE,
 			  "ocserv-oidc: token endpoint request failed");
@@ -1186,10 +1281,10 @@ cleanup:
 		curl_free(esc_redirect);
 	}
 	if (esc_client) {
-		curl_free(esc_client);
+		talloc_free(esc_client);
 	}
 	if (esc_secret) {
-		curl_free(esc_secret);
+		talloc_free(esc_secret);
 	}
 	if (curl) {
 		curl_easy_cleanup(curl);
@@ -1607,7 +1702,8 @@ static bool oidc_fetch_oidc_keys(oidc_vctx_st *vctx)
 	}
 
 	oidc_config = oidc_fetch_json_from_uri(
-		vctx->pool, json_string_value(openid_configuration_url), NULL);
+		vctx->pool, json_string_value(openid_configuration_url), NULL,
+		NULL, NULL);
 
 	if (!oidc_config) {
 		oc_syslog(LOG_ERR,
@@ -1672,7 +1768,7 @@ static bool oidc_fetch_oidc_keys(oidc_vctx_st *vctx)
 	}
 
 	jwks = oidc_fetch_json_from_uri(vctx->pool, json_string_value(jwks_uri),
-					NULL);
+					NULL, NULL, NULL);
 	if (!jwks) {
 		oc_syslog(LOG_ERR,
 			  "ocserv-oidc: failed to fetch keys from jwks_uri %s",

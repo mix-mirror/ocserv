@@ -211,6 +211,7 @@ Oidc.json file format:
     },
     "client_id": "<the application identity registered with the provider>",
     "client_secret": "<the application secret, if the client is confidential>",
+    "token_endpoint_auth_method": "client_secret_basic",
     "redirect_uri": "https://vpn.example.com/sso/callback",
     "groups_claim": "groups",
     "sso_login_timeout": 600
@@ -245,12 +246,22 @@ The remaining fields are only used with `mode=browser`; 'client_id' and
 |Field|Notes|
 |--------------|----|
 |client_id|The identity registered with the provider. Tokens obtained through the authorization code flow must name it as their audience. With `mode=browser` the provider's metadata must also name its issuer and its authorization and token endpoints.|
-|client_secret|Omit it for public clients; the exchange is then protected by PKCE alone.|
+|client_secret|Omit it for public clients; the exchange is then protected by PKCE alone. When present it must be a JSON string; an empty string is still confidential, while JSON null is invalid.|
+|token_endpoint_auth_method|How a client with a secret authenticates at the token endpoint: `client_secret_post` (the default) sends the credentials in the request body, `client_secret_basic` sends them with HTTP Basic. It must be a JSON string naming one of these two methods and requires `client_secret` to be set (omit both for a public client).|
 |redirect_uri|Where the provider sends the user back. It must point at `/sso/callback` on this server and match the value registered with the provider. With 'camouflage' enabled it must also carry the secret as its first query parameter.|
 |groups_claim|The claim carrying the user's groups. When absent, group membership is not used.|
 |sso_login_timeout|How long the user has to complete the browser login, in seconds. Defaults to 600.|
 |sso_max_pending|How many browser logins can be in progress at once. Every login form served starts one, so the number is bounded; further forms are refused until some complete or expire. Defaults to 1024. With several sec-mod instances (sec-mod-scale) each one counts its own logins.|
 |sso_max_pending_per_ip|How many of those can come from one client address, so that a single client cannot take them all. Many users behind one NAT address share this limit. Defaults to 32.|
+
+A token endpoint that accepts only HTTP Basic needs
+`token_endpoint_auth_method` set to `client_secret_basic`. With Basic, the
+client ID and secret are form-encoded separately, including spaces as `+`,
+before constructing the Authorization header; no secret is added to the
+form body. With POST, credentials are sent only in the form body. Public clients without a secret
+use neither authentication method. A rejected exchange is not retried with
+another method. Unknown methods and non-string method or secret values
+are rejected at startup.
 
 The authorization, token and JWKS endpoints are read from the provider's
 metadata document, so they do not need to be configured.
