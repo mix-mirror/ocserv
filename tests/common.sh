@@ -32,9 +32,13 @@ if test -z "${OPENCONNECT}" || ! test -x ${OPENCONNECT};then
 	exit 1
 fi
 
+# Only the traffic fixtures opt out of the worker data limit under ASan.
+# Its internal allocations can exhaust the headroom during bulk transfers.
+asan_worker_memory=""
 if test "${DISABLE_ASAN_BROKEN_TESTS}" = 1;then
 	echo "Disabling worker isolation to enable asan"
 	ISOLATE_WORKERS=false
+	asan_worker_memory="limit-worker-memory = false"
 fi
 
 if test -z "${NO_NEED_ROOT}";then
@@ -105,6 +109,7 @@ _subst_placeholders() {
 	       -e 's|@GROUP@|'${group}'|g' \
 	       -e 's|@SRCDIR@|'${srcdir}'|g' \
 	       -e 's|@ISOLATE_WORKERS@|'${ISOLATE_WORKERS}'|g' \
+	       -e "s|@ASAN_WORKER_MEMORY@|$asan_worker_memory|g" \
 	       -e 's|@OTP_FILE@|'${OTP_FILE}'|g' \
 	       -e 's|@CRLNAME@|'${CRLNAME}'|g' \
 	       -e 's|@PORT@|'${PORT}'|g' \
