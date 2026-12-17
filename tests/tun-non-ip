@@ -1,0 +1,94 @@
+#!/bin/bash
+#
+# Copyright (C) 2026 Andrei-Alexandru Bleortu
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Bringing a session's tun device up keeps its NOARP flag, so with
+# arp_notify on in the server's namespace the kernel sends no ARP
+# announcement on it, and the client receives only IP packets
+# (REQ-MAIN-NET-008).
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+PIDFILE=ocserv-pid.$$.tmp
+CLIPID=oc-pid.$$.tmp
+SERVER_LOG=tun-non-ip.$$.log
+SERVERCERT="pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8="
+IP=$(command -v ip)
+
+. `dirname $0`/common.sh
+
+eval "${GETPORT}"
+require_oc_client
+
+if test -z "${IP}";then
+	echo "no IP tool is present"
+	exit 1
+fi
+
+if test "$(id -u)" != "0";then
+	echo "This test must be run as root"
+	exit 77
+fi
+
+echo "Testing that the tun device keeps NOARP and only IP reaches the client... "
+
+function finish {
+  echo " * Cleaning up..."
+  cleanup_client_server
+  rm -f ${SERVER_LOG} ${OC_OUT} ${OC_LOG}
+}
+trap finish EXIT
+
+. `dirname $0`/random-net.sh
+. `dirname $0`/ns.sh
+
+update_config tun-non-ip.config
+
+${CMDNS2} sysctl -q -w net.ipv4.conf.all.arp_notify=1
+${CMDNS2} ${SERV} -p ${PIDFILE} -f -c ${CONFIG} -d 2 >${SERVER_LOG} 2>&1 & PID=$!
+wait_server $PID
+
+echo " * the session's tun device keeps NOARP..."
+echo "test" | ${CMDNS1} ${OPENCONNECT} -q ${ADDRESS}:${PORT} -u test \
+	--servercert="${SERVERCERT}" -s ${srcdir}/scripts/vpnc-script \
+	--pid-file=${CLIPID} --passwd-on-stdin -b ||
+	{ cat ${SERVER_LOG}; fail $PID "Could not connect to server"; }
+for _i in $(seq 1 10); do
+	link=$(${CMDNS2} ${IP} -o link show | grep ': vpns')
+	test -n "${link}" && break
+	sleep 1
+done
+echo "${link}"
+case "${link}" in
+*NOARP*) ;;
+*) cat ${SERVER_LOG}; fail $PID "The tun device lost NOARP when it was brought up";;
+esac
+kill $(cat ${CLIPID})
+rm -f ${CLIPID}
+
+echo " * echo requests through the tunnel, and only IP packets back..."
+cookie=$(cookie_token "$(echo "test" | ${CMDNS1} ${OPENCONNECT} -q \
+	${ADDRESS}:${PORT} -u test --servercert="${SERVERCERT}" \
+	--cookieonly 2>/dev/null)")
+test -n "${cookie}" || { cat ${SERVER_LOG}; fail $PID "Could not obtain a session cookie"; }
+OC_CMDNS="${CMDNS1}" oc_run --client openconnect cstp-echo \
+	--cookie="${cookie}" --target "${VPNADDR}" ||
+	oc_fail "A non-IP packet reached the client, or the echo requests were not answered"
+
+echo "tun-non-ip passed"
+exit 0

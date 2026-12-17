@@ -61,6 +61,24 @@
 #include <net/tun/if_tun.h>
 #endif
 
+/*
+ * Sets IFF_UP and IFF_RUNNING on the interface and keeps its other flags:
+ * a Linux tun device has IFF_NOARP, and without it the kernel announces
+ * the device's address with ARP (arp_notify), which reaches the client as
+ * data (REQ-MAIN-NET-008).
+ */
+static int set_iface_up(int fd, const char *name)
+{
+	struct ifreq ifr;
+
+	memset(&ifr, 0, sizeof(ifr));
+	strlcpy(ifr.ifr_name, name, IFNAMSIZ);
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) != 0)
+		return -1;
+	ifr.ifr_flags |= (IFF_UP | IFF_RUNNING);
+	return ioctl(fd, SIOCSIFFLAGS, &ifr);
+}
+
 #ifdef __linux__
 
 #include <net/route.h>
@@ -117,12 +135,7 @@ static int os_set_ipv6_addr(main_server_st *s, struct proc_st *proc)
 		goto cleanup;
 	}
 
-	memset(&ifr, 0, sizeof(ifr));
-	ifr.ifr_addr.sa_family = AF_INET6;
-	ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
-	strlcpy(ifr.ifr_name, proc->tun_lease.name, IFNAMSIZ);
-
-	ret = ioctl(fd, SIOCSIFFLAGS, &ifr);
+	ret = set_iface_up(fd, proc->tun_lease.name);
 	if (ret != 0) {
 		e = errno;
 		mslog(s, NULL, LOG_ERR,
@@ -222,7 +235,6 @@ static int os_set_ipv6_addr(main_server_st *s, struct proc_st *proc)
 {
 	int fd, e, ret;
 	struct in6_aliasreq ifr6;
-	struct ifreq ifr;
 
 	fd = socket(AF_INET6, SOCK_STREAM, 0);
 	if (fd == -1) {
@@ -266,12 +278,7 @@ static int os_set_ipv6_addr(main_server_st *s, struct proc_st *proc)
 		goto cleanup;
 	}
 
-	memset(&ifr, 0, sizeof(ifr));
-	ifr.ifr_addr.sa_family = AF_INET6;
-	ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
-	strlcpy(ifr.ifr_name, proc->tun_lease.name, IFNAMSIZ);
-
-	ret = ioctl(fd, SIOCSIFFLAGS, &ifr);
+	ret = set_iface_up(fd, proc->tun_lease.name);
 	if (ret != 0) {
 		e = errno;
 		mslog(s, NULL, LOG_ERR,
@@ -394,13 +401,7 @@ static int set_network_info(main_server_st *s, struct proc_st *proc)
 			goto cleanup;
 		}
 
-		/* bring interface up */
-		memset(&ifr, 0, sizeof(ifr));
-		ifr.ifr_addr.sa_family = AF_INET;
-		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
-		strlcpy(ifr.ifr_name, proc->tun_lease.name, IFNAMSIZ);
-
-		ret = ioctl(fd, SIOCSIFFLAGS, &ifr);
+		ret = set_iface_up(fd, proc->tun_lease.name);
 		if (ret != 0) {
 			mslog(s, NULL, LOG_ERR,
 			      "%s: Could not bring up IPv4 interface.",

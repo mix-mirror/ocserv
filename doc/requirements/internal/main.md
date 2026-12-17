@@ -502,6 +502,26 @@ Custom connect scripts no longer see `default` in `OCSERV_ROUTES`, nor
 routes listed with it.
 **Links:** REQ-CONFIG-CFG-012, REQ-CONFIG-CFG-013
 
+### REQ-MAIN-NET-008 — Bringing the TUN device up keeps its other interface flags
+
+**Requirement:** When main brings a session's TUN device up, it MUST read
+the device's interface flags and add `IFF_UP` and `IFF_RUNNING` to them,
+and MUST NOT clear any flag it found set. A Linux TUN device is created
+with `IFF_NOARP`; without it, and with `arp_notify` enabled, the kernel
+announces the device's address with an ARP packet, which the worker reads
+from the device and sends to the client as data, and a client which
+cannot write a non-IP packet to its own TUN device ends the session.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/tun.c (`set_iface_up`, `os_set_ipv6_addr`,
+`set_network_info`)
+**Acceptance:** local (root) — `tests/tun-non-ip`: with
+`net.ipv4.conf.all.arp_notify = 1` in the server's network namespace,
+open a tunnel with oc-client.py `cstp-echo`; confirm the session's TUN
+device still has `NOARP`, every echo request is answered, and the client
+receives no data packet other than IPv4 or IPv6.
+**Links:** REQ-MAIN-NET-004, REQ-MAIN-NET-006
+
 ---
 
 ## SEC — ban list
