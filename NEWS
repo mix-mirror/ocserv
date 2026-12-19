@@ -21,6 +21,9 @@
   With arp_notify enabled on the server, the kernel then announced the
   device's address with an ARP packet, which was sent to the client; the
   Cisco Secure Client on Android ends the session on such a packet.
+- The client profile (user-profile) is advertised by its file name rather
+  than by its path on the server. Clients store the profile under the name
+  advertised, so the name they show changes.
 
 
 * Version 1.6.1 (released 2026-12-05)

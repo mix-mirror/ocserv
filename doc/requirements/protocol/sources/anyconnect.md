@@ -419,23 +419,27 @@ table MUST additionally register: `/profiles/*` (directory handler ->
       `<config type="private"><vpn-profile-manifest><vpn rev="1.0"><file
       type="profile" service-type="user"><uri>/profiles/%s</uri><hash
       type="sha1">%s</hash></file></vpn></vpn-profile-manifest></config>`,
-      with `%s` = `xml_config_file` name and `xml_config_hash`) instead of the
+      with `%s` = the file name of `xml_config_file` (its last path
+      component; `user-profile` is a path on the server) and
+      `xml_config_hash`) instead of the
       plain `OC_SUCCESS_MSG_FOOT`; and
   (b) set an additional `Set-Cookie: webvpnc=bu:/&p:t&iu:1/&sh:<cert_hash>&...
-      &fu:profiles%2F<xml_config_file>&fh:<xml_config_hash>; path=/; Secure;
+      &fu:profiles%2F<file name>&fh:<xml_config_hash>; path=/; Secure;
       HttpOnly` header (or, if `xml_config_file` is unset, the shorter
       `webvpnc=bu:/&p:t&iu:1/&sh:<cert_hash>; path=/; Secure; HttpOnly` form).
   Both forms are sent in addition to, and after, the unconditional
   `Set-Cookie: webvpn=<cookie>; Secure; HttpOnly` and the `webvpnc=` *clearing*
   cookie (`expires=Thu, 01 Jan 1970...`) that precede them.
 - Strength: MUST (build-conditional)
-- Source: `src/worker-auth.c` lines 1132-1151 (XML foot), 1219-1249 (cookies)
+- Source: `src/worker-auth.c` `post_common_handler()` (the XML foot and the
+  cookies), `profile_name()`
 - Acceptance: under `ANYCONNECT_CLIENT_COMPAT` with `xml_config_file` configured,
   a successful auth response contains, in order: a `webvpn=` cookie, a clearing
   `webvpnc=; expires=...1970...` cookie, OWASP headers, then a non-expiring
   `webvpnc=bu:/&p:t&iu:1/&sh:<hash>&...&fu:profiles%2F<file>&fh:<hash>` cookie, then
   the XML body with the `<vpn-profile-manifest>` fragment referencing
-  `/profiles/<xml_config_file>`.
+  `/profiles/<file>`, `<file>` being the file name of `xml_config_file`; see
+  tests/test-profile-name.
 - `[CANDIDATE for unified.md]`: classify as **EXTENSION** (config-profile delivery
   has no analogue in `openconnect.md`). `[REVIEW]`: the two `webvpnc=` `Set-Cookie`
   headers (one clearing, one setting) sent in the same response is unusual;
