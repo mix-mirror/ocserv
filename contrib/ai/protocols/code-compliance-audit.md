@@ -221,7 +221,7 @@ treat that as satisfying this check.
 - For `SEC`/`AUTH`/`IPC`-tagged requirements, a missing **negative**
   acceptance criterion path (e.g., rejection of a tampered cookie, a
   replayed SID, a bad password) is at most PARTIALLY IMPLEMENTED — per
-  REQ-GEN-TEST-002's negative-test-first rule, do not classify such a
+  REQ-TEST-MR-001's negative-test-first rule, do not classify such a
   requirement as fully IMPLEMENTED on the strength of the positive path
   alone.
 

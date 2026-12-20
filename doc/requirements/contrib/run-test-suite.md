@@ -68,7 +68,7 @@ by `contrib/test-run-test-suite-vng.sh`, run directly by a developer. It
 replaces `vng`, `sudo` and `rpm` with logging stubs and points `HOME` at a
 scratch directory, so it needs no root, KVM or network. Like the script it
 tests, it lives in `contrib/` and is not registered in `tests/meson.build`:
-REQ-GEN-TEST-001 governs the tests in `tests/`, which test ocserv itself.
+REQ-TEST-MR-001 governs the tests in `tests/`, which test ocserv itself.
 Criteria marked *manual* need a real boot on a host with KVM.
 
 ## Glossary use

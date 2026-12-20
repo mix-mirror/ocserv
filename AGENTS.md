@@ -211,10 +211,19 @@ OCSERV_TEST_REQUIRE_MPTCP=1  # Fail test-listen-mptcp, not skip it, without MPTC
   (and `random-net2.sh`) instead. Addresses configured on an interface MUST come from
   these; routes, DNS and other data-only addresses MUST use documentation ranges
   (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32). Enforced by
-  `tests/check-test-addresses.py` (**REQ-GEN-TEST-010**)
+  `tests/check-test-addresses.py` (**REQ-TEST-USE-006**)
 - `tests/certs/` — Test certificates and keys
 - `tests/common.sh` — Shared utilities (requires the `openconnect` client)
-- `tests/*.c` — Unit tests for specific components
+- `tests/*.c` — Unit tests for specific components, and shims, PAM modules and
+  helper programs that shell tests load or run
+- A test that starts ocserv MUST be a shell script sourcing `tests/common.sh`, starting
+  ocserv through its `launch_*` helpers or in the namespaces of `tests/ns.sh`, and taking
+  its port, config, networks and client from the harness (**REQ-TEST-USE-001**)
+- `tests/oc-client.py` — Client for what `openconnect` cannot do or show (server offers,
+  requests a conforming client would not send, malformed HTTP); run it through
+  `oc_client`/`oc_run` of `common.sh` and add a command to it rather than building
+  requests in a test. Python is only for a tool doing a step shell and the existing
+  tools cannot (**REQ-TEST-USE-002**)
 
 New functionality requires both **positive** and **negative** test cases.
 Register new tests in `tests/meson.build`.
@@ -419,7 +428,7 @@ rules. In brief:
 
 ### Testing New Functionality
 
-See **REQ-GEN-TEST-001** and **REQ-GEN-TEST-002** (`doc/requirements/internal/testing.md`)
+See **REQ-TEST-MR-001** and **REQ-TEST-MR-002** (`doc/requirements/internal/testing.md`)
 for the normative rules. In brief:
 
 - Write a **positive test** and a **negative test** for every feature or fix.

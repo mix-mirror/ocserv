@@ -1164,7 +1164,7 @@ does not start ocserv, confirm occtl talks to `occtl-fake-server.py`, and
 that each new scenario is one function registered in `SCENARIOS` and uses
 no module outside the standard library. local — `tests/test-occtl-local`
 passes without root.
-**Links:** REQ-GEN-TEST-014, REQ-GEN-TEST-001, REQ-GEN-TECH-005,
+**Links:** REQ-TEST-USE-001, REQ-TEST-MR-001, REQ-GEN-TECH-005,
 REQ-OCCTL-IPC-004
 
 ---

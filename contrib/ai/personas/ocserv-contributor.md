@@ -227,10 +227,23 @@ If your change touches a subsystem with dedicated documentation, read it first:
 
 ### Writing a Test
 
-Tests are shell scripts in `tests/` that source `tests/common.sh`, which provides
-server start/stop helpers and the `openconnect` client invocation. Config templates
-live in `tests/data/` with `@PLACEHOLDER@` substitutions filled in at runtime.
-Start from the existing test most similar to yours rather than writing from scratch.
+A test that starts ocserv is a shell script in `tests/` that sources `tests/common.sh`
+and takes everything the harness provides from it (REQ-TEST-USE-001):
+
+- **Server**: started through the `launch_*` helpers of `common.sh`, or in the
+  namespaces of `tests/ns.sh`; stopped with `fail`/`cleanup`/`cleanup_client_server`.
+- **Port, config, networks**: `eval "${GETPORT}"`; a template in `tests/data/` with
+  `@PLACEHOLDER@` substitutions, materialized by `update_config`; `random-vpnnet.sh`
+  (or `random-net.sh` with `ns.sh`).
+- **Client**: `openconnect` for anything a conforming client does. For what it cannot
+  do or show (what the server offered, a request a conforming client would not send,
+  malformed HTTP), use `tests/oc-client.py` through `oc_client`/`oc_run`, adding a
+  command to it if none fits; do not build the request yourself with curl or a script.
+
+Python is only for a tool that does a step shell and the existing tools cannot, run by
+a shell test (REQ-TEST-USE-002); extending `oc-client.py` comes before writing a new
+one. Start from the existing shell test most similar to yours rather than writing from
+scratch.
 
 **Most tests require root and will be skipped when run without it.**
 Meson marks these as `SKIP` (exit code 77), not as failures. Before reporting that

@@ -198,7 +198,7 @@ over a TCP socket. Without the option, `ss -M` lists no listener on the
 port. The hosted runners' kernels lack `CONFIG_MPTCP`, so the test skips in
 most jobs; the `mptcp/Fedora` job runs it in a virtme-ng guest booting
 Fedora's kernel, with `OCSERV_TEST_REQUIRE_MPTCP=1` so that it fails rather
-than skips there (REQ-GEN-TEST-006).
+than skips there (REQ-TEST-ENV-001).
 `tests/test-listen-mptcp-fallback` — negative, CI (root/full stack): with
 MPTCP disabled in the server namespace (`net.mptcp.enabled = 0`) or absent
 from the kernel, ocserv logs the `listen-mptcp` warning, listens with TCP

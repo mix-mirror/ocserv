@@ -335,7 +335,7 @@ verbatim except for a narrow, justified deviation — an unfixed upstream
 security issue, exposing an existing hardcoded value as an `#ifndef`-guarded
 override (as already done for `INI_MAX_LINE`), or a fix for an ocserv-specific
 build failure — and any such deviation MUST be guarded by either a dedicated
-runtime test in `tests/` (per REQ-GEN-TEST-001) that exercises the
+runtime test in `tests/` (per REQ-TEST-MR-001) that exercises the
 ocserv-specific behavior, or a compile-time check (a `#if`/`#error` or
 `_Static_assert` tying the deviation to the value it depends on, as MR !604
 does for `INI_MAX_SECTION` vs. `MAX_VHOST_NAME_LEN`) where the deviation is a
@@ -354,7 +354,7 @@ generated pb-c files); git history `e7233819`, `1a2100f9`, `28252bff`; MR !604
 accompanying `tests/meson.build`-registered runtime test or a compile-time
 guard is rejected. Regression — `ninja -C build` or `ninja -C build test`
 catches a vendor sync that drops the deviation.
-**Links:** REQ-GEN-TECH-003, REQ-GEN-TECH-005, REQ-GEN-TEST-001
+**Links:** REQ-GEN-TECH-003, REQ-GEN-TECH-005, REQ-TEST-MR-001
 
 ---
 

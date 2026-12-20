@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Check that tests do not hard-code IP addresses or networks
-(REQ-GEN-TEST-010).
+(REQ-TEST-USE-006).
 
 A test must take any network or address configured on an interface from
 tests/random-vpnnet.sh (via @VPNNET@-style placeholders or variables), and
@@ -43,7 +43,7 @@ ALLOWED_NETWORKS = [
 ]
 
 # Files whose addresses are input data to the script under test rather
-# than networks configured by the test (REQ-GEN-TEST-010, out of scope).
+# than networks configured by the test (REQ-TEST-USE-006, out of scope).
 EXEMPT = {
     "tests/test-fw-normalize-route",
     "tests/test-fw-script",
@@ -132,7 +132,7 @@ def main():
         failures.extend(check_file(root, name))
 
     if failures:
-        print("Hard-coded addresses in tests (REQ-GEN-TEST-010): use "
+        print("Hard-coded addresses in tests (REQ-TEST-USE-006): use "
               "random-vpnnet.sh placeholders for networks configured on an "
               "interface, or documentation ranges (192.0.2.0/24, "
               "198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) for data.")

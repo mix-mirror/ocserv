@@ -37,7 +37,7 @@ the file.
 | Document | ID prefix | Process(es) | Sources |
 |----------|-----------|-------------|---------|
 | `internal/general.md` | `REQ-GEN-` | all (policy) | `AGENTS.md`, `doc/ocserv.8.md`, `doc/sample.config` |
-| `internal/testing.md` | `REQ-GEN-TEST-` | all (policy) | `AGENTS.md`, `tests/meson.build`, `tests/common.sh` |
+| `internal/testing.md` | `REQ-TEST-` | all (policy) | `AGENTS.md`, `tests/meson.build`, `tests/common.sh`, `tests/ns.sh` |
 | `internal/ipc.md` | `REQ-IPC-` | all (cross-process) | `src/ipc.proto`, `src/ctl.proto`, `doc/design.md#ipc-communication*` |
 | `internal/config.md` | `REQ-CONFIG-` | all (cross-process) | `src/config.c`, `src/config-ports.c`, `src/config-kkdcp.c`, `src/subconfig.c`, `src/sup-config/file.c`, `src/cfg.proto`, `src/vpn.h`, `src/vhost.h`, `doc/sample.config`, `tests/check-config-scope.py`, `tests/config-inherit.c` |
 | `internal/sec-mod.md` | `REQ-SECMOD-` | sec-mod | `src/sec-mod*.c`, `src/sec-mod-auth.h`, `src/auth/*`, `src/acct/*` |
@@ -65,10 +65,18 @@ REQ-<PREFIX><CATEGORY>-<NNN>
   the document body.
 - `<CATEGORY>` for `internal/general.md` uses: `SEC`, `TECH`, `STYLE`,
   `COMPAT` (cross-cutting policy categories; see that file's frontmatter
-  for definitions). `internal/testing.md` uses `TEST`, under the same
-  `REQ-GEN` prefix — it is a separate document because it governs test
-  authorship for every other document, not because it is a different kind
-  of policy.
+  for definitions).
+- `<CATEGORY>` for `internal/testing.md` uses: `MR` (what a change must
+  bring in tests), `USE` (how a test is written), `ENV` (unmet
+  preconditions) and `LIB` (what the test harness provides). Unlike the
+  domain tags of the protocols in `contrib/ai/protocols/`, these group
+  the requirements by who carries the obligation — the merge request,
+  the test, or the harness — because every test policy applies across
+  all domains, and a rule on the harness is what lets `USE` require a
+  test to call it instead of reimplementing it. A new test requirement
+  goes into the category of whoever must meet it. Its former
+  `REQ-GEN-TEST-NNN` IDs are withdrawn; the document maps each to its
+  successor.
 - `<CATEGORY>` for other `internal/*` documents uses the tags from
   `requirements-from-implementation.md`: `INIT`, `AUTH`, `ACCT`,
   `SESSION`, `CFG`, `NET`, `SEC`, `ERR`, `TEARDOWN`.
@@ -185,7 +193,7 @@ Ambiguity Detection phase of `requirements-elicitation.md` or by
 | reload | A `SIGHUP`-triggered live config reload (main/sec-mod only, requires procfs — REQ-GEN-COMPAT-001), distinct from a full process restart. Check `doc/sample.config`'s `[reload]`/`[not-reloadable]` annotation for the specific option before using this term. |
 | worker / client | "Worker" is always the ocserv worker process; "client" is always the remote OpenConnect/AnyConnect endpoint. Never use one to mean the other, even informally — they sit on opposite sides of the privilege/trust boundary. |
 | security module (sec-mod) | The `sec-mod` process. `doc/design.md` uses "security module" and "sec-mod" interchangeably for the same root process that holds private keys, PAM/RADIUS state, and session/SID state (`src/sec-mod*.c`). Not an external HSM or a generic security concept. |
-| conforming client | A client that sends only what the OpenConnect/AnyConnect protocol defines, and acts only on what the server offers — e.g. it submits only a group the login form lists, and completes or cleanly abandons each login it starts. openconnect is the tests' conforming client (REQ-GEN-TEST-014). |
+| conforming client | A client that sends only what the OpenConnect/AnyConnect protocol defines, and acts only on what the server offers — e.g. it submits only a group the login form lists, and completes or cleanly abandons each login it starts. openconnect is the tests' conforming client (REQ-TEST-USE-001). |
 | cookie | The SID-bound authentication ticket issued by sec-mod on successful auth, forwarded via `AUTH_COOKIE_REQ`/`AUTH_COOKIE_REP`, valid for `cookie-timeout`, and used to resume a session across reconnects. `doc/design.md` also calls this a "ticket." Not a generic HTTP `Set-Cookie` value, even though it travels over HTTPS. |
 | SID vs. safe_id | The **SID** is the internal session identifier assigned by sec-mod on `SEC_AUTH_INIT` and used directly in IPC (`src/ipc.proto`, `src/ctl.proto`) and as cookie material; treat it as sensitive. **safe_id** is `base64(SHA1(SID))` (`calc_safe_id()`, `src/common/common.c`), a one-way, non-reversible derivation used wherever a session must be referenced externally without exposing the SID: `occtl` session listing/termination, logs, and RADIUS accounting (`PW_ACCT_SESSION_ID`, `src/acct/radius.c`). A requirement or acceptance criterion MUST say which one it means — they are not interchangeable, and safe_id cannot be reversed to recover the SID. |
 | guest | The virtme-ng (vng) virtual machine in which `contrib/run-test-suite-vng.sh` runs the test suite; distinct from the host that invokes it. |

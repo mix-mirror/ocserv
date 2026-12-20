@@ -89,7 +89,7 @@ _subst_placeholders() {
 	fi
 
 	# a VPN network placeholder without a value would silently produce
-	# a broken config; see REQ-GEN-TEST-008
+	# a broken config; see REQ-TEST-LIB-001
 	for _var in $(grep -o '@VPN[A-Z0-9_]*@' "$1" | tr -d @ | sort -u); do
 		if test -z "$(value_of ${_var})"; then
 			echo "FAIL: $1 uses @${_var}@ but ${_var} is not set; source random-vpnnet.sh (or random-net.sh) before update_config" >&2
@@ -151,7 +151,7 @@ update_config_dir() {
 
 # update_raddb: gives this test a private copy of the FreeRADIUS directory
 # in $RADDB_DIR, with the users file materialized so that its framed
-# addresses fall in the test's generated networks; see REQ-GEN-TEST-010
+# addresses fall in the test's generated networks; see REQ-TEST-USE-006
 update_raddb() {
 	rm -rf "raddb.$$.tmp"
 	cp -r "${RADDB_DIR}" "raddb.$$.tmp"
@@ -316,7 +316,7 @@ require_oc_client() {
 }
 
 # oc_client [OPTIONS] COMMAND [ARGS]: runs tests/oc-client.py
-# (REQ-GEN-TEST-014) against the server at ADDRESS:PORT, through
+# (REQ-TEST-LIB-004) against the server at ADDRESS:PORT, through
 # socket_wrapper when the test uses it, or at localhost:PORT otherwise
 # OC_CMDNS, if set, is a command prefix the client runs under, such as
 # ${CMDNS1} to run it in a network namespace (ns.sh)

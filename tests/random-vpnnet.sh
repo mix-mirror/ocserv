@@ -18,7 +18,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 # This script generates random IPv4 and IPv6 networks, which no local
-# route overlaps, for use with the VPN; see REQ-GEN-TEST-010 and REQ-GEN-TEST-011. It does not touch ADDRESS
+# route overlaps, for use with the VPN; see REQ-TEST-USE-006 and REQ-TEST-LIB-003. It does not touch ADDRESS
 # or CLI_ADDRESS; tests using ns.sh should include random-net.sh instead.
 # Usage:
 #
