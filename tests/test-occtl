@@ -33,6 +33,14 @@ USERNAME=test
 
 . `dirname $0`/random-net.sh
 . `dirname $0`/common.sh
+
+# ns.sh runs finish from its EXIT trap
+function finish {
+  echo " * Cleaning up..."
+  CLIPID=${CPIDFILE} cleanup_client_server
+  test -n "${OUTFILE}" && rm -f ${OUTFILE} >/dev/null 2>&1
+}
+
 . `dirname $0`/ns.sh
 
 eval "${GETPORT}"
@@ -41,13 +49,6 @@ if test "$(id -u)" != "0";then
 	echo "This test must be run as root"
 	exit 77
 fi
-
-function finish {
-  echo " * Cleaning up..."
-  CLIPID=${CPIDFILE} cleanup_client_server
-  test -n "${OUTFILE}" && rm -f ${OUTFILE} >/dev/null 2>&1
-}
-trap finish EXIT
 
 echo "Testing occtl output... "
 
