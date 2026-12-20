@@ -229,6 +229,16 @@ _syslog_shim_ld_preload() {
 	fi
 }
 
+# syslog_shim_check_recorded PID: fails the test (killing PID) if the shim
+# recorded no syslog message, so that a syslog entry point the shim does
+# not intercept fails loudly instead of letting every "not logged" check
+# pass on an empty $SYSLOG_SHIM_OUT.
+syslog_shim_check_recorded() {
+	if ! grep -q '^MSG ' "${SYSLOG_SHIM_OUT}" 2>/dev/null; then
+		fail $1 "expected syslog messages in ${SYSLOG_SHIM_OUT}, got none; ocserv's syslog entry point is not intercepted by tests/syslog-shim.c"
+	fi
+}
+
 launch_simple_sr_server() {
 	preload="libsocket_wrapper.so:libuid_wrapper.so$(_syslog_shim_ld_preload)"
 	if test -n "${VERBOSE}" && test "${VERBOSE}" -ge 1;then

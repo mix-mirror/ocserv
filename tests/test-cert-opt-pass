@@ -88,6 +88,8 @@ echo ok
 # plain[...]) must not be logged as a LOG_ERR-level failure when the client
 # does not present one -- it is expected fallback behavior, not an error.
 # LOG_ERR is priority 3, LOG_INFO is priority 6 (see syslog(3)).
+syslog_shim_check_recorded $PID
+
 echo -n "Checking that missing-but-optional certificate is not logged as an error... "
 if grep -q '^MSG 3 .*no certificate was found' "${SYSLOG_SHIM_OUT}";then
 	cat "${SYSLOG_SHIM_OUT}"

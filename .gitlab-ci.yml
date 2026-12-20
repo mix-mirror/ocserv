@@ -257,7 +257,10 @@ Fedora:
   - umask 000
   - chmod -R o-w tests/data/raddb
   - git submodule update --init
-  - CFLAGS="-g -O0" meson setup build -Db_coverage=true -Dkerberos-tests=true -Doidc-auth=enabled
+  # Fedora's default (hardened) flags, as the Fedora package uses; without
+  # redhat-rpm-config rpm's generic flags would silently be used instead
+  - rpm -q redhat-rpm-config
+  - CFLAGS="$(rpm --eval '%{build_cflags}')" LDFLAGS="$(rpm --eval '%{build_ldflags}')" meson setup build --buildtype=plain -Db_coverage=true -Dkerberos-tests=true -Doidc-auth=enabled
   - ninja -C build -j$JOBS
   - COVERAGE=1 VERBOSE=1 meson test -C build --num-processes $JOBS --no-rebuild
   - ninja -C build coverage

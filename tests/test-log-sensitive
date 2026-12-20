@@ -56,6 +56,7 @@ login() {
 for level in 3 4 7; do
 	echo "Checking that log level ${level} does not log the password..."
 	login ${level}
+	syslog_shim_check_recorded $PID
 	if grep -q "${MARKER}" "${SYSLOG_SHIM_OUT}"; then
 		cat "${SYSLOG_SHIM_OUT}"
 		echo "FAIL: password marker logged at level ${level}"
