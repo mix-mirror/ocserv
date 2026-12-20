@@ -154,15 +154,6 @@ foreach s : always_scripts
   )
 endforeach
 
-if python3.found()
-  test('test-log-sensitive', python3,
-    args:    [files('test-log-sensitive.py')],
-    env:     test_env,
-    timeout: 60,
-    workdir: test_workdir,
-  )
-endif
-
 # --------------------------------------------------------------------------
 # Doc build regression tests – only meaningful when ronn(-ng) generates the
 # manpage (see doc/meson.build)
@@ -197,7 +188,7 @@ if have_cwrap
     'test-pass-group-cert-no-pass', 'test-sighup',
     'test-enc-key', 'test-sighup-key-change',
     'test-san-cert', 'test-pass-opt-cert',
-    'test-cert-opt-pass',
+    'test-cert-opt-pass', 'test-log-sensitive',
     'haproxy-auth', 'test-maintenance', 'resumption',
     'test-group-name', 'flowcontrol', 'banner', 'invalid-configs',
     'test-config-dropins',

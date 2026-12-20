@@ -1,0 +1,74 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# REQ-WORKER-SEC-005: POST bodies are logged only at LOG_SENSITIVE (8).
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+NO_NEED_ROOT=1
+MARKER=Marker-Passw0rd-7781
+OUTFILE=test-log-sensitive.$$.tmp
+SYSLOG_SHIM_OUT=test-log-sensitive-syslog.$$.tmp
+
+. `dirname $0`/common.sh
+
+if test -z "${SYSLOG_SHIM}" || ! test -f "${SYSLOG_SHIM}"; then
+	echo "SYSLOG_SHIM not set or not built; skipping"
+	exit 77
+fi
+
+eval "${GETPORT}"
+
+finish() {
+	set +e
+	cleanup
+	rm -f "${OUTFILE}" "${SYSLOG_SHIM_OUT}"
+}
+trap finish EXIT
+
+# The server's log is read from the syslog shim, which records every
+# syslog(3) call of the server and its workers into SYSLOG_SHIM_OUT.
+export SYSLOG_SHIM_OUT
+
+# login LEVEL: logs in as test, whose password is the marker, against a
+# server logging at LEVEL, and leaves the server's log in SYSLOG_SHIM_OUT
+login() {
+	if test -n "${PID}"; then
+		kill $PID
+		wait $PID
+	fi
+	rm -f "${SYSLOG_SHIM_OUT}"
+	update_config test-log-sensitive.config
+	launch_simple_sr_server -d $1 -f -c ${CONFIG}
+	PID=$!
+	wait_server $PID
+
+	echo "${MARKER}" | LD_PRELOAD=libsocket_wrapper.so $OPENCONNECT -q \
+		$ADDRESS:$PORT -u test --passwd-on-stdin --authenticate \
+		--servercert=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8= \
+		>${OUTFILE} 2>&1
+	if ! grep -q 'COOKIE=' ${OUTFILE}; then
+		cat ${OUTFILE}
+		fail $PID "FAIL: login at log level $1 did not succeed"
+	fi
+}
+
+for level in 3 4 7; do
+	echo "Checking that log level ${level} does not log the password..."
+	login ${level}
+	if grep -q "${MARKER}" "${SYSLOG_SHIM_OUT}"; then
+		cat "${SYSLOG_SHIM_OUT}"
+		echo "FAIL: password marker logged at level ${level}"
+		exit 1
+	fi
+done
+
+echo "Checking that LOG_SENSITIVE (level 8) logs the password..."
+login 8
+if ! grep -q "${MARKER}" "${SYSLOG_SHIM_OUT}"; then
+	cat "${SYSLOG_SHIM_OUT}"
+	echo "FAIL: password marker not logged at level 8"
+	exit 1
+fi
+
+exit 0

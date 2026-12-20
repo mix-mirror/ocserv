@@ -232,7 +232,7 @@ _syslog_shim_ld_preload() {
 launch_simple_sr_server() {
 	preload="libsocket_wrapper.so:libuid_wrapper.so$(_syslog_shim_ld_preload)"
 	if test -n "${VERBOSE}" && test "${VERBOSE}" -ge 1;then
-		LD_PRELOAD=${preload} UID_WRAPPER=1 UID_WRAPPER_ROOT=1 $SERV $* -d 3 &
+		LD_PRELOAD=${preload} UID_WRAPPER=1 UID_WRAPPER_ROOT=1 $SERV -d 3 $* &
 	else
 		LD_PRELOAD=${preload} UID_WRAPPER=1 UID_WRAPPER_ROOT=1 $SERV $* >/dev/null 2>&1 &
 	fi

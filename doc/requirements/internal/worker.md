@@ -501,10 +501,11 @@ values (`Invalid authorization data: ...`) only at `LOG_SENSITIVE` (log level
 **Strength:** MUST
 **Status:** DERIVED
 **Source:** src/worker-auth.c (`post_auth_handler`)
-**Acceptance:** [SEC] negative and positive, `tests/test-log-sensitive.py` —
-send `POST /auth` carrying a password marker at log levels 3, 4, 7, and 8;
-confirm the password marker appears 0 times at levels 3, 4, and 7, and
-appears in the server log at level 8 (`LOG_SENSITIVE`).
+**Acceptance:** [SEC] negative and positive, `tests/test-log-sensitive` —
+log in with openconnect using a password marker against a server at log
+levels 3, 4, 7, and 8; confirm the password marker appears 0 times at
+levels 3, 4, and 7, and appears in the server log at level 8
+(`LOG_SENSITIVE`); local
 **Links:** —
 
 ---
