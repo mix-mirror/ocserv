@@ -43,6 +43,20 @@ $ git config commit.template ~/.git-template
 ```
 
 
+## License headers:
+
+New files should start with an SPDX license identifier instead of the
+full license text, in the comment syntax of the file, followed by an
+optional copyright line:
+
+```
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 My Full Name
+ */
+```
+
+
 ## Test suite:
 
    New functionality should be accompanied by a test case which verifies

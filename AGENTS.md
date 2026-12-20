@@ -405,6 +405,8 @@ rules. In brief:
 - C99 standard; Linux kernel coding style (tabs, 8-space tab width, 80-column limit)
 - `clang-format --dry-run -Werror` must pass on all files under `src/` and `tests/`
 - Header guards: `#ifndef FILENAME_H` / `#define FILENAME_H` / `#endif /* FILENAME_H */`
+- License header (recommended, see `CONTRIBUTING.md`): a new file starts with
+  `SPDX-License-Identifier: GPL-2.0-or-later`, optionally followed by a copyright line
 - `#ifdef` in function bodies: ≤ 1 nesting level, ≤ 5 lines per branch; optional
   features use the stub pattern; `#endif` always annotated
 - Struct tags and typedefs end in `_st`; legacy `_ctx` names are tolerated, but
