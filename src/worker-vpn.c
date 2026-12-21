@@ -2658,9 +2658,12 @@ static int connect_handler(worker_st *ws)
 		SEND_ERR(ret);
 	}
 
+	/* ocserv does not enable SO_KEEPALIVE on the client socket.
+	 * Advertising true does not match server behavior and causes mobile
+	 * Cisco Secure Client to close the TLS tunnel on suspend. */
 	ret = cstp_puts(ws, "X-CSTP-Disconnected-Timeout: none\r\n"
 			    "X-CSTP-Keep: true\r\n"
-			    "X-CSTP-TCP-Keepalive: true\r\n"
+			    "X-CSTP-TCP-Keepalive: false\r\n"
 			    "X-CSTP-License: accept\r\n");
 	SEND_ERR(ret);
 

@@ -1,0 +1,61 @@
+#!/bin/bash
+#
+# Copyright (C) 2026 Pavel Lavrukhin
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+# REQ-WORKER-NET-013: connect_handler() always replies
+# X-CSTP-TCP-Keepalive: false because ocserv does not enable SO_KEEPALIVE
+# on client TCP sockets.
+
+SERV="${SERV:-../src/ocserv}"
+srcdir=${srcdir:-.}
+OCCTL_SOCKET=./occtl-cstp-keepalive-$$.socket
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+require_oc_client
+
+eval "${GETPORT}"
+
+echo "Testing X-CSTP-TCP-Keepalive response header..."
+
+function finish {
+	set +e
+	echo " * Cleaning up..."
+	cleanup
+	rm -f ${SERVER_LOG} ${OC_OUT} ${OC_LOG}
+}
+trap finish EXIT
+
+SERVER_LOG=$(mktemp)
+
+update_config test-ciphers.config
+VERBOSE=1 launch_simple_server -d 1 -f -c ${CONFIG} >${SERVER_LOG} 2>&1
+PID=$!
+wait_server $PID
+
+oc_run connect --user test --password test ||
+	oc_fail "the tunnel was not opened"
+
+echo " * Positive: the CONNECT reply has X-CSTP-TCP-Keepalive: false"
+oc_expect "X-CSTP-TCP-Keepalive: false\$" "CONNECT reply"
+
+echo " * Negative: the CONNECT reply does not have X-CSTP-TCP-Keepalive: true"
+oc_expect_not "X-CSTP-TCP-Keepalive: true\$" "CONNECT reply"
+
+exit 0
