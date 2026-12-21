@@ -124,6 +124,12 @@ client_entry_st *new_client_entry(sec_mod_st *sec, struct vhost_cfg_st *vhost,
 	e->acct_info.id = pid;
 	e->vhost = vhost;
 
+	ret = gnutls_rnd(GNUTLS_RND_NONCE, &e->ipv4_seed, sizeof(e->ipv4_seed));
+	if (ret < 0) {
+		seclog(sec, LOG_ERR, "error generating the lease seed");
+		goto fail;
+	}
+
 	do {
 		ret = gnutls_rnd(GNUTLS_RND_RANDOM, e->sid, sizeof(e->sid));
 		if (ret < 0) {

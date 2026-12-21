@@ -1,0 +1,153 @@
+#!/bin/sh
+#
+# Copyright (C) 2026 Pavel Lavrukhin
+#
+# This file is part of ocserv.
+#
+# ocserv is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the
+# Free Software Foundation; either version 2 of the License, or (at
+# your option) any later version.
+#
+# ocserv is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+# REQ-SECMOD-SESSION-008: with predictable-ips = false, reconnecting with the
+# same cookie gives the client the same IPv4 and IPv6 addresses, while a new
+# login of the same user gives it another address.
+
+SERV="${SERV:-../src/ocserv}"
+OCCTL="${OCCTL:-../src/occtl/occtl}"
+srcdir=${srcdir:-.}
+PIN=pin-sha256:xp3scfzy3rOQsv9NcOve/8YVVv+pHr4qNCXEXrNl5s8=
+OCCTL_SOCKET=./occtl-ip-stable-cookie-$$.socket
+RECORD=./record-cookie-ip.$$.sh
+SERVER_LOG=./server-ip-stable-cookie.$$.log
+
+. `dirname $0`/common.sh
+. `dirname $0`/random-vpnnet.sh
+
+eval "${GETPORT}"
+
+if test "$(id -u)" != "0"; then
+	echo "This test must be run as root"
+	exit 77
+fi
+
+stop_client() {
+	if test -f cli-pid.$$; then
+		# SIGKILL drops the TCP tunnel without sending CSTP BYE so the
+		# server preserves the session cookie across reconnect.
+		kill -9 $(cat cli-pid.$$) >/dev/null 2>&1
+		rm -f cli-pid.$$
+	fi
+}
+
+finish() {
+	set +e
+	stop_client
+	rm -f ${RECORD} ${SERVER_LOG} ip.*.$$
+	cleanup_client_server
+}
+trap finish EXIT
+
+wait_no_users() {
+	for i in $(seq 1 20); do
+		users=$(${OCCTL} -s ${OCCTL_SOCKET} show users 2>&1)
+		if test $? != 0; then
+			fail $PID "FAIL: occtl show users failed: ${users}"
+		fi
+		printf '%s\n' "${users}" | grep -q ' test ' || return 0
+		sleep 1
+	done
+	fail $PID "FAIL: expected all sessions to close, got: ${users}"
+}
+
+# login: authenticate as user "test" and store the new cookie in COOKIE
+login() {
+	COOKIE=$(echo "test" | ${OPENCONNECT} -q localhost:${PORT} \
+		-u test --servercert=${PIN} --passwd-on-stdin --cookieonly)
+	if test $? != 0 || test -z "${COOKIE}"; then
+		cat ${SERVER_LOG}
+		fail $PID "FAIL: could not obtain a session cookie"
+	fi
+}
+
+connect_cookie() {
+	round="$1"
+	rm -f ip.${round}.$$
+	IPFILE=ip.${round}.$$ ${OPENCONNECT} -q localhost:${PORT} \
+		-C "${COOKIE}" --servercert=${PIN} \
+		--script="/bin/sh ${RECORD}" --pid-file=cli-pid.$$ \
+		-b >/dev/null 2>&1
+	if test $? != 0; then
+		cat ${SERVER_LOG}
+		fail $PID "FAIL: round ${round} cookie reconnect failed"
+	fi
+	wait_file_contents ip.${round}.$$ ':' 10
+}
+
+cat >${RECORD} <<'EOF'
+test "${reason}" = connect || exit 0
+test -n "${INTERNAL_IP4_ADDRESS}" && test -n "${INTERNAL_IP6_ADDRESS}" || exit 0
+echo "${INTERNAL_IP4_ADDRESS} ${INTERNAL_IP6_ADDRESS}" >"${IPFILE}"
+EOF
+
+echo "Testing cookie-scoped lease stability in ${VPNNET} and ${VPNNET6}..."
+
+update_config ip-stable-cookie-reconnect.config
+VERBOSE=1 launch_simple_server -d 2 -f -c "${CONFIG}" >${SERVER_LOG} 2>&1
+PID=$!
+wait_server $PID
+
+login
+
+echo " * Positive: same cookie receives identical IPv4 and IPv6 across reconnect"
+connect_cookie 1
+stop_client
+wait_no_users
+
+connect_cookie 2
+stop_client
+wait_no_users
+
+read ip4_1 ip6_1 <ip.1.$$
+read ip4_2 ip6_2 <ip.2.$$
+case "${ip4_1}" in
+	*.*) ;;
+	*) cat ${SERVER_LOG}; fail $PID "FAIL: missing IPv4 address in round 1 ('${ip4_1}')" ;;
+esac
+case "${ip6_1}" in
+	*:*) ;;
+	*) cat ${SERVER_LOG}; fail $PID "FAIL: missing IPv6 address in round 1 ('${ip6_1}')" ;;
+esac
+if test "${ip4_1}" != "${ip4_2}" || test "${ip6_1}" != "${ip6_2}"; then
+	cat ${SERVER_LOG}
+	fail $PID "FAIL: expected same IPv4/IPv6 across same-cookie reconnect: round1='${ip4_1} ${ip6_1}', round2='${ip4_2} ${ip6_2}'"
+fi
+
+echo " * Negative: a new login of the same user receives another IPv6 address"
+# All sessions are closed, so the previous address is free: only a different
+# seed gives another one. IPv4 is not compared, as in a small network two
+# independent seeds can give the same address by chance.
+login
+connect_cookie 3
+stop_client
+wait_no_users
+
+read ip4_3 ip6_3 <ip.3.$$
+case "${ip6_3}" in
+	*:*) ;;
+	*) cat ${SERVER_LOG}; fail $PID "FAIL: missing IPv6 address in round 3 ('${ip6_3}')" ;;
+esac
+if test "${ip6_3}" = "${ip6_1}"; then
+	cat ${SERVER_LOG}
+	fail $PID "FAIL: expected a different IPv6 address after a new login, got the same: '${ip6_3}'"
+fi
+
+exit 0

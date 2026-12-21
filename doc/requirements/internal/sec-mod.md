@@ -421,6 +421,31 @@ directly, neither of which exists today.]`
 **Links:** REQ-SECMOD-SESSION-001, REQ-SECMOD-SESSION-002,
 REQ-SECMOD-SEC-003, REQ-WORKER-AUTH-007
 
+### REQ-SECMOD-SESSION-008 — Without `predictable-ips`, the lease seed is random per login and constant per cookie
+
+**Requirement:** When `predictable-ips = false`, sec-mod MUST send main the
+same lease seed (`ipv4_seed`) for every session opened with the same cookie
+(SID), and MUST use an independent random seed for each login, so that a
+client that reconnects with its cookie keeps its IPv4 and IPv6 addresses when
+possible (the seed determines the candidates of REQ-MAIN-NET-002), while the
+addresses of separate logins remain unrelated to each other and to the
+username. If no random seed can be generated, the login MUST fail. When
+`predictable-ips = true`, the seed MUST be derived from the username only.
+**Strength:** MUST
+**Status:** DERIVED
+**Source:** src/sec-mod-db.c `new_client_entry()`, src/sec-mod-auth.c
+`handle_secm_session_open_cmd()`, src/sec-mod.h `client_entry_st.ipv4_seed`,
+doc/sample.config `predictable-ips` ; doc/design.md#cookies
+**Acceptance:** `tests/test-ip-stable-cookie-reconnect` — positive: with
+`predictable-ips = false`, a client that reconnects with the same cookie after
+its previous session closed receives the same IPv4 and IPv6 addresses;
+negative: a new login of the same user, with all sessions closed, receives a
+different IPv6 address ; CI (root/full stack). `tests/ipv6-lease-random` —
+positive: with `predictable-ips = true`, separate logins of one user receive
+the same addresses ; CI (root/full stack). Code-review — a random generator
+failure in `new_client_entry()` returns `NULL` and leaves no entry behind.
+**Links:** REQ-SECMOD-SESSION-001, REQ-SECMOD-SESSION-003, REQ-MAIN-NET-002
+
 ## TEARDOWN
 
 ### REQ-SECMOD-TEARDOWN-001 — db deinit calls auth_deinit for every remaining entry

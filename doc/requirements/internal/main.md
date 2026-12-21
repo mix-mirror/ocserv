@@ -357,8 +357,7 @@ in the same order, receive the same 6 addresses, which requires the
 chained candidates to be distinct; with `ipv6-network` a `/112`, a 7th
 and 8th session, served only by the random candidates, each receive an
 address.
-**Links:** REQ-SECMOD-SESSION (predictable_ips / ipv4_seed, see
-src/sec-mod-auth.c:570-579)
+**Links:** REQ-SECMOD-SESSION-008 (how `ipv4_seed` is chosen)
 
 ### REQ-MAIN-NET-003 — Reconnecting client (steal) transfers IP leases without re-fetching from the pool
 

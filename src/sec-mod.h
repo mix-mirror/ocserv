@@ -152,6 +152,8 @@ typedef struct client_entry_st {
 
 	/* the vhost this user is associated with */
 	vhost_cfg_st *vhost;
+
+	uint32_t ipv4_seed;
 } client_entry_st;
 
 void *sec_mod_client_db_init(sec_mod_st *sec);

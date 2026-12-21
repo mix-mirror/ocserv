@@ -572,16 +572,11 @@ int handle_secm_session_open_cmd(sec_mod_st *sec, int fd,
 	rep.tls_auth_ok = e->tls_auth_ok;
 	rep.vhost = e->vhost->name;
 
-	/* Fixme: possibly we should allow for completely random seeds */
-	if (e->vhost->config->predictable_ips != 0) {
+	if (e->vhost->config->predictable_ips != 0)
 		rep.ipv4_seed = hash_any(e->acct_info.username,
 					 strlen(e->acct_info.username), 0);
-	} else {
-		ret = gnutls_rnd(GNUTLS_RND_NONCE, &rep.ipv4_seed,
-				 sizeof(rep.ipv4_seed));
-		if (ret < 0)
-			return -1;
-	}
+	else
+		rep.ipv4_seed = e->ipv4_seed;
 
 	rep.sid.data = e->sid;
 	rep.sid.len = sizeof(e->sid);
