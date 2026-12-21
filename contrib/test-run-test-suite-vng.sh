@@ -64,7 +64,13 @@ echo "$*" >> "${STUB_DIR}/sudo.log"
 if test "${SUDO_INSTALLS:-0}" = 1 && test "$1" = dnf; then
 	: > "${STUB_DIR}/rpm-missing"
 fi
-exit 0
+test "$1" != restorecon # fails, as if not installed
+EOF
+
+# SELinux is off unless a case sets SELINUX=1
+cat > "${WORK}/bin/selinuxenabled" <<'EOF'
+#!/bin/bash
+test "${SELINUX:-0}" = 1
 EOF
 
 # rpm -E %fedora; rpm [--root R] -q --quiet PKG (missing if listed)
@@ -79,7 +85,7 @@ test -f "${STUB_DIR}/rpm-missing" &&
 	grep -qx -- "$pkg" "${STUB_DIR}/rpm-missing" && exit 1
 exit 0
 EOF
-chmod +x "${WORK}/bin/vng" "${WORK}/bin/sudo" "${WORK}/bin/rpm"
+chmod +x "${WORK}"/bin/*
 
 failures=0
 fail() {
@@ -288,6 +294,30 @@ grep -q "^dnf .*--installroot=${ROOTS}/default .* upgrade" "${STUB_DIR}/sudo.log
 tail -n 1 "${STUB_DIR}/sudo.log" | grep -qx "chown -R $(id -u):$(id -g) ${ROOTS}/default" ||
 	fail "--build-root: does not end with chown -R to the user"
 vng_called && fail "--build-root: vng was started"
+# REQ-VNG-ENV-001: debugging tools
+for pkg in libasan libubsan clang compiler-rt diffutils; do
+	grep "^dnf .* install " "${STUB_DIR}/sudo.log" | grep -qw -- "$pkg" ||
+		fail "--build-root: expected dnf to install $pkg: $(cat "${STUB_DIR}/sudo.log")"
+done
+
+# --- REQ-VNG-SEC-006: relabel with SELinux on; its failure is not fatal
+setup_case selinux
+run_script SELINUX=1 -- --build-root
+test $RC = 0 || fail "SELinux: expected exit 0, got $RC: $(cat "${STUB_DIR}/out")"
+tail -n 1 "${STUB_DIR}/sudo.log" | grep -qx "restorecon -RF ${ROOTS}/default" ||
+	fail "SELinux: does not end with restorecon -RF"
+
+# --- REQ-VNG-ENV-001 negative: a rootfs without a debugging tool
+for pkg in libasan libubsan clang compiler-rt diffutils; do
+	setup_case "noinst-$pkg"
+	make_root default
+	echo "$pkg" > "${STUB_DIR}/rpm-missing"
+	run_script -- --no-install
+	test $RC != 0 || fail "--no-install, no $pkg: expected failure, got exit 0"
+	grep -q "lacks:.* $pkg" "${STUB_DIR}/out" ||
+		fail "--no-install, no $pkg: not listed: $(cat "${STUB_DIR}/out")"
+	vng_called && fail "--no-install, no $pkg: vng was started"
+done
 
 # --- REQ-VNG-CLI-003: complete rootfs without a kernel
 setup_case nokernel

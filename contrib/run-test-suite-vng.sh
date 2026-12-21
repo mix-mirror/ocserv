@@ -129,11 +129,14 @@ TEST_PKGS=(
 
 # What a separate rootfs needs on top of the above to boot under vng. rpm
 # is not declared by pkgconf-pkg-config, but Fedora's pkg-config wrapper
-# runs 'rpm --eval' to find the real binary and fails without it.
+# runs 'rpm --eval' to find the real binary and fails without it. The
+# last line is for debugging in the guest: the sanitizer runtimes of gcc
+# (libasan, libubsan) and clang (compiler-rt), and cmp (diffutils).
 ROOTFS_PKGS=(
 	kernel-core kernel-modules-core kernel-modules
 	bash coreutils util-linux kmod systemd-udev
 	findutils grep sed gawk which git rpm
+	libasan libubsan clang compiler-rt diffutils
 )
 
 install_missing() {
@@ -195,11 +198,16 @@ create_root() {
 
 # dnf runs as root, so the rootfs is handed back to the invoking user after
 # every run: virtiofsd runs as that user and must read every file in it.
+# rpm also gives the files the SELinux labels of host system files, which a
+# confined user may not be able to read; undo that where SELinux is in use.
 root_dnf() {
 	sudo dnf -y --installroot="$VNG_ROOT" \
 		--releasever="$(rpm -E %fedora)" --use-host-config \
 		--setopt=install_weak_deps=False "$@"
 	sudo chown -R "$(id -u):$(id -g)" "$VNG_ROOT"
+	if selinuxenabled 2>/dev/null; then
+		sudo restorecon -RF "$VNG_ROOT" || true
+	fi
 }
 
 # vng creates its mount points with mkdir in the read-only guest root, so

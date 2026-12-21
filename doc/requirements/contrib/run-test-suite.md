@@ -182,7 +182,7 @@ local (no root, run directly)
 **Requirement:** `VNG_ROOT` MUST be interpreted as a rootfs name, and the
 rootfs MUST be the directory `${HOME}/tmp/vng-roots/<name>/`. The script
 MUST pass only that directory's resolved path to `dnf --installroot`,
-`chown` and `vng --root`.
+`chown`, `restorecon` and `vng --root`.
 **Strength:** MUST
 **Status:** DERIVED
 **Source:** contrib/run-test-suite-vng.sh `VNG_ROOTS_DIR`, `resolve_root()`
@@ -270,7 +270,28 @@ it serves to the guest.
 `sudo`, each `dnf --installroot` invocation is followed by
 `chown -R <uid>:<gid> <root>`. Real ownership: manual, `find <root>
 ! -user $(id -u)` prints nothing after `--build-root`.
-**Links:** REQ-VNG-CLI-004
+**Links:** REQ-VNG-CLI-004, REQ-VNG-SEC-006
+
+---
+
+### REQ-VNG-SEC-006 — On hosts with SELinux enabled, the script MUST restore a rootfs's labels after installing packages into it
+
+**Requirement:** After every `dnf --installroot` run, when SELinux is
+enabled on the host, the script MUST run `restorecon -RF` on the rootfs as
+root, because rpm labels the files as host system files (e.g.
+`modules_object_t` on `/usr/lib/modules`), which a confined invoker may not
+be able to read. When SELinux is disabled or its tools are not installed,
+the script MUST work without this step; a failing `restorecon` MUST NOT
+make the script fail.
+**Strength:** MUST / MUST NOT
+**Status:** DERIVED
+**Source:** contrib/run-test-suite-vng.sh `root_dnf()`
+**Acceptance:** contrib/test-run-test-suite-vng.sh — positive: with the
+`selinuxenabled` stub succeeding, `--build-root` ends with `restorecon -RF
+<root>` and exits 0 although the stubbed `restorecon` fails; negative: with
+the stub failing, `chown` is the last `sudo` call. local (no root, run
+directly)
+**Links:** REQ-VNG-CLI-004, REQ-VNG-SEC-004
 
 ---
 
@@ -300,8 +321,10 @@ after `kerberos` runs, the host's (or rootfs's) `/etc/hosts` has no
 
 **Requirement:** The dependency set is the packages listed in the script's
 `BUILD_PKGS` and `TEST_PKGS`; a rootfs additionally needs `ROOTFS_PKGS`
-(kernel, modules, and the tools vng's guest init uses). Without
-`--no-install`:
+(kernel, modules, the tools vng's guest init uses, and the debugging tools
+`libasan`, `libubsan`, `clang`, `compiler-rt` and `diffutils`, the last for
+`cmp`, so that gcc and clang sanitizer builds can be run in the guest).
+Without `--no-install`:
   (a) in host-root mode, the script MUST install on the host each package
       of the dependency set, plus `virtme-ng`, that `rpm -q` reports
       missing;
@@ -319,7 +342,11 @@ after `kerberos` runs, the host's (or rootfs's) `/etc/hosts` has no
 `rpm` reporting one package missing in the rootfs, the `sudo` stub logs a
 `dnf --installroot` install naming that package; negative: when the
 stubbed `rpm` still reports it missing afterwards, the script exits
-non-zero, names it, and never starts the `vng` stub. local (no root, run directly)
+non-zero, names it, and never starts the `vng` stub; positive:
+`--build-root` installs `libasan`, `libubsan`, `clang`, `compiler-rt` and
+`diffutils`; negative: with `--no-install`, a rootfs lacking any one of them
+is rejected by name.
+local (no root, run directly)
 **Links:** REQ-VNG-CLI-005, REQ-VNG-SEC-003
 
 ---
