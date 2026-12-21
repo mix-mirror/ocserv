@@ -95,7 +95,8 @@ static void fill(unsigned char *buf, int len, int kind, unsigned int seed)
 		}
 		break;
 	case KIND_SAME:
-		memset(buf, 'a' + seed % 3, len);
+		if (len > 0)
+			memset(buf, 'a' + seed % 3, len);
 		break;
 	case KIND_PERIOD2:
 	case KIND_PERIOD3:
@@ -133,21 +134,23 @@ static void fill(unsigned char *buf, int len, int kind, unsigned int seed)
 	}
 }
 
-/* An allocation of exactly n bytes, so that a sanitizer sees an overrun */
+/*
+ * An allocation of exactly n bytes, so that a sanitizer sees an overrun;
+ * NULL when n is 0, so that any access crashes. Release with free().
+ */
 static unsigned char *exact(int n)
 {
-	unsigned char *p = malloc(n > 0 ? n : 1);
+	unsigned char *p;
 
+	if (n <= 0)
+		return NULL;
+
+	p = malloc(n);
 	if (p == NULL) {
 		fprintf(stderr, "out of memory\n");
 		exit(2);
 	}
-	return n > 0 ? p : p + 1;
-}
-
-static void release(unsigned char *p, int n)
-{
-	free(n > 0 ? p : p - 1);
+	return p;
 }
 
 static unsigned long checks;
@@ -194,11 +197,11 @@ static int compare(const unsigned char *src, int srclen, int dstlen,
 				what, seed, srclen, rp);
 			ret = 1;
 		}
-		release(plain, srclen);
+		free(plain);
 	}
 
-	release(a, dstlen);
-	release(b, dstlen);
+	free(a);
+	free(b);
 	return ret ? DIFFERS : ra;
 }
 
@@ -231,7 +234,7 @@ static int check_input(int srclen, int kind, unsigned int seed)
 			failed = 1;
 	}
 
-	release(src, srclen);
+	free(src);
 	return failed;
 }
 
